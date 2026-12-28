@@ -9,3 +9,5 @@
 .cxx/
 /app/build/
 /app/local.properties
+_backup_*/
+_backup_leftover/

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pocket_background">#0F1115</color>
+    <color name="pocket_card">#1A1D24</color>
+    <color name="pocket_accent">#7EB6FF</color>
+    <color name="pocket_text_primary">#F3F4F6</color>
+    <color name="pocket_text_secondary">#9CA3AF</color>
+    <color name="ic_launcher_background">#0F1115</color>
+</resources>

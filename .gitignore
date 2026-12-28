@@ -11,3 +11,6 @@
 /app/local.properties
 _backup_*/
 _backup_leftover/
+_lt4j_tmp/
+_smoke_*.png
+ALL_SIGNATURES.txt

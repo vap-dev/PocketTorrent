@@ -38,11 +38,7 @@ com.vap.pockettorrent
 │   ├── FastResumeStorage.kt
 │   ├── AlertDispatcher.kt
 │   └── model
-│       ├── TorrentStateUi.kt
-│       ├── SessionStatsUi.kt
-│       ├── PreviewState.kt
-│       ├── PauseReason.kt
-│       └── TorrentUiStatus.kt
+│       └── Models.kt
 ├── policy
 │   ├── NetworkMonitor.kt
 │   └── BatteryMonitor.kt
@@ -360,13 +356,13 @@ data class UserSettings(
 | `downloadLimitBytes` | `download_rate_limit` |
 | `uploadLimitBytes` | `upload_rate_limit` |
 | `dht` | `enable_dht` |
-| `pex` | `enable_pex` |
+| `pex` | `TorrentFlags.DISABLE_PEX` (per-torrent; ключа `enable_pex` нет) |
 | `lpd` | `enable_lsd` |
 | `utp` | `enable_outgoing_utp`, `enable_incoming_utp` |
 | `encryption` | `out_enc_policy`, `in_enc_policy` |
-| `cacheSizeBlocks` | `cache_size` |
+| `cacheSizeBlocks` | не применяется (ключа `cache_size` нет в `2.1.0-39`) |
 
-Точные имена ключей проверить в используемой версии libtorrent4j.
+Фактические ключи сверены в `LIBS_VERIFY.md` §7.
 
 ---
 
@@ -446,10 +442,43 @@ class AppContainer(context: Context) {
 
     val torrentEngine: TorrentEngineApi by lazy {
         if (useFakeEngine) FakeTorrentEngine()
-        else TorrentEngine(context.applicationContext)
+        else TorrentEngine(context.applicationContext).also { it.start() }
     }
 }
 ```
+
+### 7.2. Реализация на libtorrent4j `2.1.0-39`
+
+Фактические сигнатуры сверены в `LIBS_VERIFY.md`. `TorrentEngine` находится в
+пакете `com.vap.pockettorrent.p2p` и использует:
+
+- `SessionManager.start(SessionParams(SettingsPack))`, `find(Sha1Hash)`,
+  `swig().get_torrents()` (`swig.torrent_handle_vector` →
+  `TorrentHandle(swigHandle)`), `swig().async_add_torrent(params.swig())`,
+  `applySettings(SettingsPack)`;
+- паузу через флаг `TorrentFlags.PAUSED`
+  (`params.flags.or_(...)`, `status.flags().and_(...).non_zero()`);
+- маппинг статуса: `errorCode().isError()`, `state()`
+  (`CHECKING_FILES` / `CHECKING_RESUME_DATA`), `isSeeding()`, `isFinished()`;
+  `eta` и `ratio` вычисляются из
+  `totalWanted/totalWantedDone/downloadRate` и `totalUpload/totalDownload`;
+- resume: `saveResumeData(TorrentHandle.SAVE_INFO_DICT)` / `saveResumeData()`;
+  запись — `AddTorrentParams.writeResumeDataBuf(params)`;
+  восстановление — `swig.libtorrent.read_resume_data_ex(...)` →
+  `AddTorrentParams(...)`;
+- `.torrent` — `write_torrent_file_buf_ex(params.swig())`;
+- файлы — `TorrentInfo(byte[])`, `torrentFile(): TorrentInfo`,
+  `files().filePath/fileSize/numFiles`;
+  приоритеты — `prioritizeFiles(Priority[])`, `filePriority(int, Priority)`;
+- трекеры — `trackers(): List<AnnounceEntry>`,
+  `addTracker(AnnounceEntry(url))`; `message`/`fails` недоступны, поэтому
+  `TrackerUi.status` = `WORKING` при `isVerified()` и `UNKNOWN` иначе;
+- пиры — `peerInfo(): List<PeerInfo>`; порт не отдаётся, `endpoint = ip`;
+- PEX — per-torrent `TorrentFlags.DISABLE_PEX` (ключа `enable_pex` нет);
+- `cache_size` отсутствует в `2.1.0-39` и в `SettingsPack` не маппится;
+- `openFile` возвращает `FileProvider`-URI для файла внутри `savePath`.
+
+Поведение методов `TorrentEngineApi` при этом не меняется.
 
 ---
 
@@ -483,6 +512,9 @@ object ServiceContract {
 - Действие «Пауза» использует `PauseReason.USER`.
 - Действие «Возобновить» снимает только `USER`.
 - Остановка сервиса вызывает `engine.stopGracefully()`.
+
+Константы и правила сервиса не меняются; сервис получает движок только из
+`AppContainer` и не создаёт его.
 
 ---
 

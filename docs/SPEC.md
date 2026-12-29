@@ -39,7 +39,7 @@
 1. Пользователь вставляет или захватывает magnet.
 2. Движок добавляет торрент **на паузе**:
    ```kotlin
-   params.paused(true)
+   params.flags = params.flags.or_(TorrentFlags.PAUSED)
    ```
 3. Ожидается алерт `METADATA_RECEIVED` с таймаутом 30–60 секунд.
 4. После получения метаданных сохраняется `.torrent` в:
@@ -50,7 +50,7 @@
 6. Пользователь выбирает файлы и папку.
 7. Применяются приоритеты файлов:
    ```kotlin
-   handle.filePriorities(priorities)
+   handle.prioritizeFiles(priorities)
    ```
 8. Торрент возобновляется.
 
@@ -531,8 +531,9 @@ batteryPct >= threshold + 5
 
 ### 5.2. Оптимизация памяти
 
-- Дисковый кэш libtorrent: `cache_size = 1024` блоков по 16 КиБ = 16 МиБ.
-- Допустимый диапазон: 16–24 МиБ.
+- Дисковый кэш libtorrent: ключа `cache_size` в `2.1.0-39` нет (диск-кэш удалён в
+  libtorrent 2.x); `cacheSizeBlocks` сохраняется в настройках, но в `SettingsPack`
+  не применяется. Исторически: 1024 блока по 16 КиБ = 16 МиБ, диапазон 16–24 МиБ.
 - Не подключать ExoPlayer/FFmpeg.
 - Целевой размер: per-ABI APK/AAB delivery ≤ 15 МБ.
 - Универсальный APK не является целевым; основной формат поставки — AAB с ABI-сплитами.
@@ -760,7 +761,7 @@ sealed interface PreviewState {
 | Лимит ↓ | `downloadLimitBytes` | `download_rate_limit` | 0 |
 | Лимит ↑ | `uploadLimitBytes` | `upload_rate_limit` | 0 |
 | DHT | `dht` | `enable_dht` | true |
-| PEX | `pex` | `enable_pex` | true |
+| PEX | `pex` | `TorrentFlags.DISABLE_PEX` (per-torrent; ключа `enable_pex` нет) | true |
 | LPD | `lpd` | `enable_lsd` | true |
 | uTP | `utp` | `enable_outgoing_utp`, `enable_incoming_utp` | true |
 | Шифрование | `encryption` | `out_enc_policy`, `in_enc_policy` | enabled |
@@ -769,7 +770,7 @@ sealed interface PreviewState {
 | Порог батареи | `batteryThreshold` | — | 20% |
 | Только от зарядки | `chargingOnly` | — | false |
 | Автоперемещение | `autoMoveCompleted` | — | false |
-| Кэш | `cacheSizeBlocks` | `cache_size` | 1024 блока = 16 МиБ |
+| Кэш | `cacheSizeBlocks` | не применяется: ключа `cache_size` нет в `2.1.0-39` | 1024 блока = 16 МиБ |
 
 ### 7.3. Применение настроек к libtorrent
 
@@ -798,10 +799,6 @@ fun applyUserSettings(s: UserSettings) {
         s.dht
     )
     pack.setBoolean(
-        settings_pack.bool_types.enable_pex.swigValue(),
-        s.pex
-    )
-    pack.setBoolean(
         settings_pack.bool_types.enable_lsd.swigValue(),
         s.lpd
     )
@@ -815,19 +812,32 @@ fun applyUserSettings(s: UserSettings) {
     )
 
     val enc = if (s.encryption) {
-        settings_pack.enc_policy.enabled.swigValue()
+        settings_pack.enc_policy.pe_enabled.swigValue()
     } else {
-        settings_pack.enc_policy.disabled.swigValue()
+        settings_pack.enc_policy.pe_disabled.swigValue()
     }
 
     pack.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), enc)
     pack.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), enc)
 
-    session.swig().set_settings(pack.swig())
+    session.applySettings(pack)
+
+    // enable_pex отсутствует: PEX управляется per-torrent флагом.
+    session.swig().get_torrents().forEach { swigHandle ->
+        val handle = TorrentHandle(swigHandle)
+        if (s.pex) handle.unsetFlags(TorrentFlags.DISABLE_PEX)
+        else handle.setFlags(TorrentFlags.DISABLE_PEX)
+    }
 }
 ```
 
-Важно: uTP — это не один `enable_utp`, а `enable_outgoing_utp` + `enable_incoming_utp`. Наличие ключей проверить в используемой версии libtorrent4j.
+Фактически в `2.1.0-39` есть `settings_pack.int_types.active_downloads`,
+`active_seeds`, `download_rate_limit`, `upload_rate_limit`,
+`out_enc_policy`, `in_enc_policy` (все со `swigValue()`), а также
+`bool_types.enable_dht`, `enable_lsd`, `enable_outgoing_utp`,
+`enable_incoming_utp`. Ключей `enable_pex` и `cache_size` нет: PEX задаётся
+флагом `TorrentFlags.DISABLE_PEX` на каждом handle, `cacheSizeBlocks` в
+`SettingsPack` не маппится. Подробнее — `LIBS_VERIFY.md` §7.
 
 ---
 
@@ -852,7 +862,7 @@ class AppContainer(context: Context) {
     val torrentRepository = TorrentRepository(context)
 
     val torrentEngine: TorrentEngine by lazy {
-        TorrentEngine(context.applicationContext, settingsRepository)
+        TorrentEngine(context.applicationContext).also { it.start() }
     }
 }
 ```
@@ -866,14 +876,18 @@ AlertType.METADATA_RECEIVED -> {
 
     if (handle.isValid) {
         val hash = handle.infoHash().toHex()
-        val torrentBytes = handle.torrentFile()
-        File(torrentDir, "$hash.torrent").writeBytes(torrentBytes)
+        val info = handle.torrentFile() // TorrentInfo, не ByteArray
+        val files = info?.files()?.let { fs ->
+            (0 until fs.numFiles()).map { i ->
+                PreviewFile(index = i, path = fs.filePath(i), size = fs.fileSize(i))
+            }
+        } ?: emptyList()
 
         _previewState.value = PreviewState.Ready(
             infoHash = hash,
             name = handle.status().name(),
             totalSize = handle.status().total(),
-            files = handle.torrentFile()?.let { /* распарсить файлы */ } ?: emptyList(),
+            files = files,
             seeds = handle.status().numSeeds(),
             peers = handle.status().numPeers()
         )
@@ -885,8 +899,8 @@ AlertType.METADATA_RECEIVED -> {
 
 ```kotlin
 fun applyFilePriorities(hash: String, priorities: Array<Priority>) {
-    val handle = session.find(hash) ?: return
-    handle.filePriorities(priorities)
+    val handle = session.find(Sha1Hash.parseHex(hash)) ?: return
+    handle.prioritizeFiles(priorities)
     resumeTorrent(hash)
 }
 ```
@@ -915,12 +929,11 @@ private fun scheduleResumeSave(handle: TorrentHandle, delayMs: Long = 60_000) {
         delay(delayMs)
 
         if (handle.isValid) {
-            val flags = if (handle.status().hasMetadata()) {
-                TorrentHandle.SAVE_INFO_DICT
+            if (handle.status().hasMetadata()) {
+                handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
             } else {
-                0
+                handle.saveResumeData()
             }
-            handle.saveResumeData(flags)
         }
     }
 }
@@ -942,6 +955,11 @@ private fun writeResumeAtomic(hash: String, bytes: ByteArray) {
 }
 ```
 
+`TorrentHandle.SAVE_INFO_DICT` имеет тип `swig.resume_data_flags_t`; версии
+`saveResumeData(int)` нет. Bytes для записи берутся из
+`AddTorrentParams.writeResumeDataBuf(alert.params())` в обработчике
+`SAVE_RESUME_DATA`.
+
 Обрабатывать `SAVE_RESUME_DATA_FAILED`: логировать и не блокировать остановку.
 
 ### 8.4. Корректный `stopGracefully`
@@ -951,19 +969,17 @@ suspend fun stopGracefully() {
     statsJob?.cancel()
 
     val pending = mutableSetOf<String>()
-    val handles = session.swig().torrents().map { TorrentHandle(it) }
+    val handles = session.swig().get_torrents().map { TorrentHandle(it) }
 
     handles.forEach { h ->
         if (h.isValid) {
             pending += h.infoHash().toHex()
 
-            val flags = if (h.status().hasMetadata()) {
-                TorrentHandle.SAVE_INFO_DICT
+            if (h.status().hasMetadata()) {
+                h.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
             } else {
-                0
+                h.saveResumeData()
             }
-
-            h.saveResumeData(flags)
         }
     }
 
@@ -984,17 +1000,25 @@ suspend fun stopGracefully() {
 
 ```kotlin
 private fun updateTorrents() {
-    val handles = session.swig().torrents().map { TorrentHandle(it) }
+    val handles = session.swig().get_torrents().map { TorrentHandle(it) }
 
     _torrents.value = handles.mapNotNull { handle ->
         if (!handle.isValid) return@mapNotNull null
 
         val st = handle.status()
+        val hash = handle.infoHash().toHex()
+        val rate = st.downloadRate().toLong()
+        val remaining = (st.totalWanted() - st.totalWantedDone()).coerceAtLeast(0)
+        val ratio = if (st.totalDownload() > 0) {
+            st.totalUpload().toDouble() / st.totalDownload()
+        } else {
+            0.0
+        }
 
         TorrentStateUi(
-            infoHash = handle.infoHash().toHex(),
+            infoHash = hash,
             name = st.name(),
-            status = st.toUiStatus(),
+            status = st.toUiStatus(pauseReasons[hash]),
             progress = st.progress(),
             downloadedBytes = st.totalDone(),
             totalBytes = st.total(),
@@ -1002,12 +1026,35 @@ private fun updateTorrents() {
             uploadRate = st.uploadRate(),
             peers = st.numPeers(),
             seeds = st.numSeeds(),
-            etaSeconds = st.eta(),
-            ratio = st.ratio().toDouble()
+            etaSeconds = if (rate > 0) remaining / rate else -1,
+            ratio = ratio
         )
     }
 }
 ```
+
+Маппинг статуса из `TorrentStatus` (фактические методы `2.1.0-39`):
+
+```kotlin
+fun TorrentStatus.toUiStatus(reason: PauseReason?): TorrentUiStatus = when {
+    errorCode().isError() -> TorrentUiStatus.ERROR
+    flags().and_(TorrentFlags.PAUSED).non_zero() ->
+        when (reason) {
+            PauseReason.WIFI_POLICY -> TorrentUiStatus.WAITING_WIFI
+            PauseReason.BATTERY_POLICY -> TorrentUiStatus.WAITING_BATTERY
+            else -> TorrentUiStatus.PAUSED
+        }
+    state() == TorrentStatus.State.CHECKING_FILES ||
+        state() == TorrentStatus.State.CHECKING_RESUME_DATA -> TorrentUiStatus.CHECKING
+    isSeeding() -> TorrentUiStatus.SEEDING
+    isFinished() -> TorrentUiStatus.COMPLETED
+    else -> TorrentUiStatus.DOWNLOADING
+}
+```
+
+Методов `hasError()`, `isPaused()`, `isChecking()`, `eta()`, `ratio()` в
+`TorrentStatus` нет (см. `LIBS_VERIFY.md` §6). `state()` дополнительно отдаёт
+`DOWNLOADING_METADATA`, который отображается в `DOWNLOADING`.
 
 Вызывать в stats-loop раз в 1 секунду.
 
@@ -1021,7 +1068,12 @@ private fun updateTorrents() {
   ```
 - если `ratioLimit > 0`, в stats-loop проверять:
   ```kotlin
-  if (status.isSeeding && status.ratio() >= ratioLimit) {
+  val ratio = if (status.totalDownload() > 0) {
+      status.totalUpload().toDouble() / status.totalDownload()
+  } else {
+      0.0
+  }
+  if (status.isSeeding && ratio >= ratioLimit) {
       pauseTorrent(hash, PauseReason.SEEDING_STOP)
   }
   ```
@@ -1271,19 +1323,19 @@ dependencies {
 
 - `AlertType.METADATA_RECEIVED` и класс алерта;
 - `TorrentHandle.torrentFile()` — наличие и сигнатуру;
-- `TorrentStatus` — методы:
-  - `hasError()`;
-  - `isChecking()`;
+- `TorrentStatus` — фактические методы `2.1.0-39`:
+  - `errorCode().isError()` (вместо `hasError()`);
+  - `state()` (`CHECKING_FILES` / `CHECKING_RESUME_DATA`);
   - `isSeeding()`;
   - `isFinished()`;
-  - `ratio()`;
-  - `eta()`;
-  - `numPeers()`, `numSeeds()`;
+  - `totalUpload()` / `totalDownload()` (для `ratio`);
+  - `totalWanted()` / `totalWantedDone()` (для `eta`);
+  - `numPeers()`, `numSeeds()`, `numComplete()`;
 - `settings_pack.bool_types.enable_outgoing_utp`;
 - `settings_pack.bool_types.enable_incoming_utp`;
 - `settings_pack.int_types.out_enc_policy`;
 - `settings_pack.int_types.in_enc_policy`;
-- `SessionManager.swig().torrents()` — тип списка;
+- `SessionManager.swig().get_torrents()` — `swig.torrent_handle_vector`;
 - `TorrentHandle.SAVE_INFO_DICT`.
 
 ---

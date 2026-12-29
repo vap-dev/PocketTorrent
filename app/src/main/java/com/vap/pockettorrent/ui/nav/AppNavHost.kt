@@ -29,11 +29,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.vap.pockettorrent.BuildConfig
+import com.vap.pockettorrent.ui.downloads.DownloadsScreen
 import com.vap.pockettorrent.ui.theme.PocketColors
 
 object Routes {
     const val DOWNLOADS = "downloads"
     const val ADD = "add"
+    const val NEW_TORRENT = "new_torrent"
     const val SETTINGS = "settings"
     const val DETAIL = "detail/{infoHash}"
 
@@ -57,6 +59,16 @@ fun AppNavHost() {
         TabItem(Routes.SETTINGS, "Настройки")
     )
 
+    val navigateToTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
@@ -67,15 +79,7 @@ fun AppNavHost() {
                     val selected = currentRoute == tab.route
                     NavigationBarItem(
                         selected = selected,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { navigateToTab(tab.route) },
                         icon = {
                             val icon = when (tab.route) {
                                 Routes.DOWNLOADS -> Icons.Filled.Download
@@ -98,15 +102,28 @@ fun AppNavHost() {
                 .padding(padding)
         ) {
             composable(Routes.DOWNLOADS) {
-                PlaceholderScreen(
-                    title = "Торренты",
-                    subtitle = "Список и фильтры появятся в итерации 3"
+                DownloadsScreen(
+                    onAddClick = {
+                        navController.navigate(Routes.NEW_TORRENT)
+                    },
+                    onOpenSettings = {
+                        navigateToTab(Routes.SETTINGS)
+                    },
+                    onOpenDetails = { hash ->
+                        navController.navigate(Routes.detail(hash))
+                    }
                 )
             }
             composable(Routes.ADD) {
                 PlaceholderScreen(
                     title = "Добавить",
                     subtitle = "Экран «Новый торрент» появится в итерации 4"
+                )
+            }
+            composable(Routes.NEW_TORRENT) {
+                PlaceholderScreen(
+                    title = "Новый торрент",
+                    subtitle = "Предпросмотр и выбор файлов появятся в итерации 4"
                 )
             }
             composable(Routes.SETTINGS) {

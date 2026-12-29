@@ -75,6 +75,8 @@ class TorrentForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
+        userStopped = false
 
         createNotificationChannel()
         ServiceCompat.startForeground(
@@ -97,8 +99,10 @@ class TorrentForegroundService : Service() {
             ServiceContract.ACTION_RESUME_ALL ->
                 engine.resumePolicyPaused(PauseReason.USER)
 
-            ServiceContract.ACTION_STOP ->
-                requestStop()
+            ServiceContract.ACTION_STOP -> {
+                userStopped = true
+                requestStop(stopEngine = true)
+            }
         }
         return START_STICKY
     }
@@ -106,21 +110,11 @@ class TorrentForegroundService : Service() {
     override fun onBind(intent: Intent): IBinder? = null
 
     override fun onDestroy() {
+        isRunning = false
         observeJob?.cancel()
         observeJob = null
         stopMonitors()
         releaseWakeLock()
-
-        // Внешняя остановка сервиса: не гасим движок, пока есть активные
-        // или policy-приостановленные задачи (SPEC.md 3.3).
-        if (!stopping.get()) {
-            val torrents = runCatching { engine.torrents.value }.getOrNull().orEmpty()
-            if (shouldStopService(torrents)) {
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                    runCatching { engine.stopGracefully() }
-                }
-            }
-        }
 
         serviceScope.cancel()
         super.onDestroy()
@@ -167,7 +161,9 @@ class TorrentForegroundService : Service() {
         updateNotificationIfNeeded(torrents, stats, hasActive)
 
         if (shouldStopService(torrents)) {
-            requestStop()
+            // SPEC.md 3.3: сервис останавливается, но движок остаётся
+            // запущенным, чтобы пользователь мог возобновить задачи.
+            requestStop(stopEngine = false)
         }
     }
 
@@ -347,7 +343,7 @@ class TorrentForegroundService : Service() {
         }
     }
 
-    private fun requestStop() {
+    private fun requestStop(stopEngine: Boolean) {
         if (!stopping.compareAndSet(false, true)) return
 
         observeJob?.cancel()
@@ -357,7 +353,9 @@ class TorrentForegroundService : Service() {
 
         serviceScope.launch {
             try {
-                engine.stopGracefully()
+                if (stopEngine) {
+                    engine.stopGracefully()
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "stopGracefully завершился с ошибкой", t)
             } finally {
@@ -367,7 +365,20 @@ class TorrentForegroundService : Service() {
         }
     }
 
-    private companion object {
+    companion object {
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        @Volatile
+        var userStopped: Boolean = false
+            private set
+
+        /** Явное resume/add снимает запрет автозапуска после «Выхода». */
+        fun clearUserStopped() {
+            userStopped = false
+        }
+
         const val TAG = "TorrentFgService"
         const val NOTIFICATION_UPDATE_INTERVAL_MS = 1_000L
 

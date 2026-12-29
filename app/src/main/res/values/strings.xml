@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PocketTorrent</string>
+
+    <string name="notification_channel_name">Загрузки</string>
+    <string name="notification_channel_description">Активные P2P-загрузки</string>
+    <string name="notification_title">PocketTorrent</string>
+    <string name="notification_starting">Запуск P2P-сессии...</string>
+    <string name="notification_stats">↓ %1$s · ↑ %2$s · Активных: %3$d</string>
+    <string name="notification_waiting">Ожидание условий сети или питания</string>
+    <string name="action_pause">Пауза</string>
+    <string name="action_resume">Возобновить</string>
+    <string name="action_stop">Выход</string>
 </resources>

@@ -44,13 +44,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Сервис добавится в итерации 2 -->
-        <!--
         <service
             android:name=".service.TorrentForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        -->
 
         <provider
             android:name="androidx.core.content.FileProvider"

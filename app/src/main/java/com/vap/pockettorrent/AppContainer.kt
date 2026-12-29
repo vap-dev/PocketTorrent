@@ -5,6 +5,7 @@ import com.vap.pockettorrent.data.TorrentRepository
 import com.vap.pockettorrent.data.db.AppDatabase
 import com.vap.pockettorrent.data.prefs.SettingsRepository
 import com.vap.pockettorrent.p2p.FakeTorrentEngine
+import com.vap.pockettorrent.p2p.TorrentEngine
 import com.vap.pockettorrent.p2p.TorrentEngineApi
 
 class AppContainer(context: Context) {
@@ -23,8 +24,7 @@ class AppContainer(context: Context) {
         if (BuildConfig.FAKE_ENGINE) {
             FakeTorrentEngine().also { it.start() }
         } else {
-            // Реальный TorrentEngine подключится в итерации 2.
-            FakeTorrentEngine().also { it.start() }
+            TorrentEngine(appContext).also { it.start() }
         }
     }
 }

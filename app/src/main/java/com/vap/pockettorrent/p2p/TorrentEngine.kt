@@ -1133,6 +1133,6 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
         const val TAG = "PocketTorrent"
         const val STOP_TIMEOUT_MS = 3000L
         const val RESUME_DEBOUNCE_MS = 60_000L
-        const val METADATA_TIMEOUT_MS = 45_000L
+        const val METADATA_TIMEOUT_MS = 60_000L
     }
 }

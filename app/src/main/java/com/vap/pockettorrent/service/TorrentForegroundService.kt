@@ -32,13 +32,21 @@ import com.vap.pockettorrent.policy.AndroidNetworkMonitor
 import com.vap.pockettorrent.policy.BatteryMonitor
 import com.vap.pockettorrent.policy.NetworkMonitor
 import com.vap.pockettorrent.ui.format.Formatters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 object ServiceContract {
@@ -64,10 +72,14 @@ class TorrentForegroundService : Service() {
         get() = container.torrentEngine
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val finalSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var observeJob: Job? = null
+    private var syncJob: Job? = null
     private var networkMonitor: NetworkMonitor? = null
     private var batteryMonitor: BatteryMonitor? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private val syncMutex = Mutex()
+    private var lastSyncedSnapshot: List<TorrentSyncKey>? = null
 
     private val stopping = AtomicBoolean(false)
     private var lastNotificationUpdateMs = 0L
@@ -117,6 +129,18 @@ class TorrentForegroundService : Service() {
         isRunning = false
         observeJob?.cancel()
         observeJob = null
+        syncJob?.cancel()
+        syncJob = null
+
+        // Страховка для путей, где сервис уничтожается без requestStop().
+        finalSyncScope.launch {
+            try {
+                syncLatestIfNeeded()
+            } finally {
+                finalSyncScope.cancel()
+            }
+        }
+
         stopMonitors()
         releaseWakeLock()
 
@@ -145,18 +169,54 @@ class TorrentForegroundService : Service() {
         batteryMonitor = null
     }
 
+    @OptIn(FlowPreview::class)
     private fun observeEngine() {
         observeJob = serviceScope.launch {
             combine(engine.torrents, engine.totalStats) { torrents, stats ->
                 torrents to stats
             }.collect { (torrents, stats) ->
-                try {
-                    container.torrentRepository.syncFromEngine(torrents)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Не удалось синхронизировать торренты с Room", t)
-                }
                 onEngineState(torrents, stats)
             }
+        }
+
+        syncJob = serviceScope.launch {
+            engine.torrents
+                .map { torrents -> SyncBatch(snapshotOf(torrents), torrents) }
+                .distinctUntilChanged { old, new -> old.snapshot == new.snapshot }
+                .debounce(SYNC_DEBOUNCE_MS)
+                .collect { batch -> syncTorrents(batch) }
+        }
+    }
+
+    private fun snapshotOf(torrents: List<TorrentStateUi>): List<TorrentSyncKey> =
+        torrents.map { state ->
+            TorrentSyncKey(
+                infoHash = state.infoHash,
+                status = state.status,
+                pauseReason = state.pauseReason,
+                progressBucket = (state.progress.coerceIn(0f, 1f) * 1_000).toInt()
+            )
+        }.sortedBy { it.infoHash }
+
+    private suspend fun syncTorrents(batch: SyncBatch) {
+        syncMutex.withLock {
+            if (batch.snapshot == lastSyncedSnapshot) return
+
+            try {
+                container.torrentRepository.syncFromEngine(batch.torrents)
+                lastSyncedSnapshot = batch.snapshot
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Log.w(TAG, "Не удалось синхронизировать торренты с Room", t)
+            }
+        }
+    }
+
+    private suspend fun syncLatestIfNeeded() {
+        withTimeoutOrNull(SYNC_FINAL_TIMEOUT_MS) {
+            val torrents = engine.torrents.value
+            syncTorrents(SyncBatch(snapshotOf(torrents), torrents))
         }
     }
 
@@ -357,6 +417,8 @@ class TorrentForegroundService : Service() {
 
         observeJob?.cancel()
         observeJob = null
+        syncJob?.cancel()
+        syncJob = null
         stopMonitors()
         releaseWakeLock()
 
@@ -375,6 +437,11 @@ class TorrentForegroundService : Service() {
             } catch (t: Throwable) {
                 Log.w(TAG, "stopGracefully завершился с ошибкой", t)
             } finally {
+                try {
+                    syncLatestIfNeeded()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Финальная синхронизация с Room не удалась", t)
+                }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -402,6 +469,8 @@ class TorrentForegroundService : Service() {
 
         const val TAG = "TorrentFgService"
         const val NOTIFICATION_UPDATE_INTERVAL_MS = 1_000L
+        const val SYNC_DEBOUNCE_MS = 500L
+        const val SYNC_FINAL_TIMEOUT_MS = 1_000L
 
         const val REQUEST_OPEN = 0
         const val REQUEST_PAUSE = 1
@@ -415,3 +484,15 @@ class TorrentForegroundService : Service() {
         )
     }
 }
+
+private data class TorrentSyncKey(
+    val infoHash: String,
+    val status: TorrentUiStatus,
+    val pauseReason: PauseReason?,
+    val progressBucket: Int
+)
+
+private data class SyncBatch(
+    val snapshot: List<TorrentSyncKey>,
+    val torrents: List<TorrentStateUi>
+)

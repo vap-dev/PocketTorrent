@@ -3,17 +3,34 @@ package com.vap.pockettorrent.data.prefs
 import android.content.Context
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.settingsDataStore by preferencesDataStore(name = "pockettorrent_settings")
+private val USER_STOPPED = booleanPreferencesKey("user_stopped")
 
 class SettingsRepository(private val context: Context) {
 
     val settings: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
         prefs.toUserSettings()
+    }
+
+    /**
+     * Отдельный служебный флаг «Выход» (не входит в UserSettings).
+     * Блокирует автозапуск сервиса до явного resume/add и переживает
+     * перезапуск процесса.
+     */
+    val userStopped: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[USER_STOPPED] ?: false
+    }
+
+    suspend fun setUserStopped(value: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[USER_STOPPED] = value
+        }
     }
 
     suspend fun update(transform: (UserSettings) -> UserSettings) {

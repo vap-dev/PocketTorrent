@@ -76,7 +76,6 @@ class TorrentForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        userStopped = false
 
         createNotificationChannel()
         ServiceCompat.startForeground(
@@ -85,6 +84,11 @@ class TorrentForegroundService : Service() {
             buildNotification(stats = null, torrents = null),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
+
+        if (userStopped) {
+            requestStop(stopEngine = false)
+            return
+        }
 
         engine.start()
         startMonitors()
@@ -101,7 +105,7 @@ class TorrentForegroundService : Service() {
 
             ServiceContract.ACTION_STOP -> {
                 userStopped = true
-                requestStop(stopEngine = true)
+                requestStop(stopEngine = true, persistUserStopped = true)
             }
         }
         return START_STICKY
@@ -146,6 +150,11 @@ class TorrentForegroundService : Service() {
             combine(engine.torrents, engine.totalStats) { torrents, stats ->
                 torrents to stats
             }.collect { (torrents, stats) ->
+                try {
+                    container.torrentRepository.syncFromEngine(torrents)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Не удалось синхронизировать торренты с Room", t)
+                }
                 onEngineState(torrents, stats)
             }
         }
@@ -343,7 +352,7 @@ class TorrentForegroundService : Service() {
         }
     }
 
-    private fun requestStop(stopEngine: Boolean) {
+    private fun requestStop(stopEngine: Boolean, persistUserStopped: Boolean = false) {
         if (!stopping.compareAndSet(false, true)) return
 
         observeJob?.cancel()
@@ -353,6 +362,13 @@ class TorrentForegroundService : Service() {
 
         serviceScope.launch {
             try {
+                if (persistUserStopped) {
+                    try {
+                        container.settingsRepository.setUserStopped(true)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Не удалось сохранить флаг «Выход»", t)
+                    }
+                }
                 if (stopEngine) {
                     engine.stopGracefully()
                 }
@@ -377,6 +393,11 @@ class TorrentForegroundService : Service() {
         /** Явное resume/add снимает запрет автозапуска после «Выхода». */
         fun clearUserStopped() {
             userStopped = false
+        }
+
+        /** Восстановление сохранённого флага при старте процесса. */
+        fun restoreUserStopped(value: Boolean) {
+            userStopped = value
         }
 
         const val TAG = "TorrentFgService"

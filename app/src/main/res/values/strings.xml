@@ -11,4 +11,35 @@
     <string name="action_pause">Пауза</string>
     <string name="action_resume">Возобновить</string>
     <string name="action_stop">Выход</string>
+
+    <string name="add_title">Новый торрент</string>
+    <string name="add_step">3/4</string>
+    <string name="add_back">Назад</string>
+    <string name="add_source_title">Источник</string>
+    <string name="add_input_label">Magnet-ссылка или URL .torrent</string>
+    <string name="add_input_placeholder">magnet:?xt=... или https://...</string>
+    <string name="add_preview_action">Предпросмотр</string>
+    <string name="add_pick_file">Выбрать .torrent</string>
+    <string name="add_loading">Получение метаданных...</string>
+    <string name="add_retry">Повторить</string>
+    <string name="add_summary_title">Сводка</string>
+    <string name="add_size">Размер: %1$s</string>
+    <string name="add_files_count">Файлов: %1$d</string>
+    <string name="add_free_space">Свободно на диске: %1$s</string>
+    <string name="add_seeds_peers">Сиды: %1$d · Пиры: %2$d</string>
+    <string name="add_folder_title">Папка сохранения</string>
+    <string name="add_folder_subtitle">app-specific</string>
+    <string name="add_files_title">Файлы раздачи</string>
+    <string name="add_selected_size">Выбрано: %1$s</string>
+    <string name="add_start">Начать загрузку</string>
+    <string name="add_no_files">Выберите хотя бы один файл.</string>
+    <string name="add_not_enough_space">Недостаточно места на диске.</string>
+    <string name="add_error_start">Не удалось запустить загрузку.</string>
+    <string name="add_error_empty">Введите magnet-ссылку или URL .torrent-файла.</string>
+    <string name="add_error_unsupported">Поддерживаются только magnet-ссылки и URL .torrent.</string>
+    <string name="add_error_magnet">Некорректная magnet-ссылка.</string>
+    <string name="add_error_url">Некорректный URL. Нужен http:// или https://.</string>
+    <string name="add_error_file_unreadable">Не удалось прочитать .torrent-файл.</string>
+    <string name="add_error_file_too_large">Файл .torrent слишком большой.</string>
+    <string name="add_error_url_download">Не удалось скачать .torrent по ссылке.</string>
 </resources>

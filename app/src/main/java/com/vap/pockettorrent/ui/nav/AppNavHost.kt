@@ -29,6 +29,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.vap.pockettorrent.BuildConfig
+import com.vap.pockettorrent.ui.add.AddTorrentScreen
 import com.vap.pockettorrent.ui.downloads.DownloadsScreen
 import com.vap.pockettorrent.ui.theme.PocketColors
 
@@ -115,15 +116,15 @@ fun AppNavHost() {
                 )
             }
             composable(Routes.ADD) {
-                PlaceholderScreen(
-                    title = "Добавить",
-                    subtitle = "Экран «Новый торрент» появится в итерации 4"
+                AddTorrentScreen(
+                    onBack = { navigateToTab(Routes.DOWNLOADS) },
+                    onDone = { navigateToTab(Routes.DOWNLOADS) }
                 )
             }
             composable(Routes.NEW_TORRENT) {
-                PlaceholderScreen(
-                    title = "Новый торрент",
-                    subtitle = "Предпросмотр и выбор файлов появятся в итерации 4"
+                AddTorrentScreen(
+                    onBack = { navigateToTab(Routes.DOWNLOADS) },
+                    onDone = { navigateToTab(Routes.DOWNLOADS) }
                 )
             }
             composable(Routes.SETTINGS) {

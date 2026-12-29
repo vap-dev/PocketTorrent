@@ -58,13 +58,11 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     private val container = (application as App).container
     private val engine = container.torrentEngine
     private val repository = container.torrentRepository
+    private val settingsRepository = container.settingsRepository
 
     private val filter = MutableStateFlow(DownloadsFilter.ALL)
     private val networkLabel = MutableStateFlow("—")
     private val initialSyncDone = MutableStateFlow(false)
-
-    private val pendingDeletes = mutableSetOf<String>()
-    private val syncedEntities = mutableMapOf<String, TorrentEntity>()
 
     private data class TorrentSources(
         val entities: List<TorrentEntity>,
@@ -119,6 +117,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
             is DownloadsEvent.Resume -> {
                 TorrentForegroundService.clearUserStopped()
+                viewModelScope.launch {
+                    try {
+                        settingsRepository.setUserStopped(false)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Не удалось снять флаг «Выход»", t)
+                    }
+                }
                 engine.start()
                 engine.resumeTorrent(event.hash)
             }
@@ -133,33 +138,12 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
     private suspend fun observeEngineStates() {
         engine.torrents.collect { states ->
-            try {
-                syncRoom(states)
-            } catch (t: Throwable) {
-                Log.w(TAG, "Не удалось синхронизировать торренты с Room", t)
-            }
             initialSyncDone.value = true
             updateForegroundService(states)
         }
     }
 
-    private suspend fun syncRoom(states: List<TorrentStateUi>) {
-        val hashes = states.mapTo(HashSet()) { it.infoHash }
-        pendingDeletes.retainAll(hashes)
-
-        states.forEach { state ->
-            if (state.infoHash in pendingDeletes) return@forEach
-            val entity = state.toEntity()
-            if (syncedEntities[state.infoHash] != entity) {
-                repository.upsert(entity)
-                syncedEntities[state.infoHash] = entity
-            }
-        }
-    }
-
     private fun deleteTorrent(hash: String, deleteFiles: Boolean) {
-        pendingDeletes += hash
-        syncedEntities.remove(hash)
         engine.removeTorrent(hash, deleteFiles)
         viewModelScope.launch {
             try {
@@ -258,17 +242,6 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
             else -> "Нет сети"
         }
     }
-
-    private fun TorrentStateUi.toEntity(): TorrentEntity = TorrentEntity(
-        infoHash = infoHash,
-        name = name,
-        savePath = savePath,
-        totalBytes = totalBytes,
-        addedAt = addedAt,
-        completedAt = completedAt,
-        lastStatus = status.name,
-        pauseReason = pauseReason?.name
-    )
 
     private fun TorrentEntity.toFallbackState(): TorrentStateUi {
         val status = runCatching { TorrentUiStatus.valueOf(lastStatus) }

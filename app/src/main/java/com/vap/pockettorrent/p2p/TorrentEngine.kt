@@ -103,6 +103,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
     /** Torrents, для которых ожидается/показан предпросмотр. */
     private val previewSaveDirs = mutableMapOf<String, File>()
     private var currentPreviewHash: String? = null
+    private var previewTimeoutJob: Job? = null
 
     /** Отложенные подтверждения предпросмотра (ADD_TORRENT ещё не пришёл). */
     private val pendingConfirms = mutableMapOf<String, Map<Int, FilePriorityUi>>()
@@ -149,6 +150,8 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
         ioMutex.withLock {
             debounceJobs.values.forEach { it.cancel() }
             debounceJobs.clear()
+            previewTimeoutJob?.cancel()
+            previewTimeoutJob = null
 
             val sm = session
             if (sm != null) {
@@ -197,6 +200,8 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
 
     override fun addMagnet(magnetUri: String, saveDir: File, paused: Boolean) {
         launchOp { sm ->
+            previewTimeoutJob?.cancel()
+            previewTimeoutJob = null
             val params = runCatching { AddTorrentParams.parseMagnetUri(magnetUri) }
                 .getOrElse { t ->
                     Log.w(TAG, "Некорректная magnet-ссылка", t)
@@ -217,6 +222,35 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
                 if (paused) pauseReasons[hash] = PauseReason.USER
                 currentPreviewHash = hash
                 _preview.value = PreviewState.LoadingMetadata
+                previewTimeoutJob = scope.launch {
+                    delay(METADATA_TIMEOUT_MS)
+                    ioMutex.withLock {
+                        if (currentPreviewHash != hash ||
+                            _preview.value !is PreviewState.LoadingMetadata
+                        ) {
+                            return@withLock
+                        }
+
+                        previewTimeoutJob = null
+                        val currentSession = session ?: return@withLock
+                        val handle = findHandleLocked(currentSession, hash)
+                        if (handle != null) {
+                            pauseReasons.remove(hash)
+                            runCatching { currentSession.remove(handle) }
+                        } else {
+                            canceledAdds += hash
+                        }
+
+                        clearPreview(hash)
+                        filePathCache = filePathCache - hash
+                        runCatching { storage.delete(hash) }
+                        _preview.value = PreviewState.Error(
+                            message = "Не удалось получить метаданные. Попробуйте ещё раз.",
+                            retryable = true
+                        )
+                        updateLocked(currentSession)
+                    }
+                }
             } else {
                 _preview.value = PreviewState.Error(
                     message = "В magnet-ссылке нет info-hash",
@@ -231,6 +265,8 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
 
     override fun addTorrentFile(torrentBytes: ByteArray, saveDir: File, paused: Boolean) {
         launchOp { sm ->
+            previewTimeoutJob?.cancel()
+            previewTimeoutJob = null
             val info = runCatching { TorrentInfo(torrentBytes) }.getOrElse { t ->
                 Log.w(TAG, "Не удалось разобрать .torrent", t)
                 _preview.value = PreviewState.Error(
@@ -579,6 +615,10 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
 
                 val ti = safeTorrentInfo(handle)
                 if (ti != null) {
+                    if (hash == currentPreviewHash) {
+                        previewTimeoutJob?.cancel()
+                        previewTimeoutJob = null
+                    }
                     filePathCache = filePathCache + (hash to filePaths(ti))
                     val saveDir = previewSaveDirs[hash]
                     if (hash == currentPreviewHash && saveDir != null) {
@@ -706,6 +746,8 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
         pendingConfirms.remove(hash)
         if (currentPreviewHash == hash) {
             currentPreviewHash = null
+            previewTimeoutJob?.cancel()
+            previewTimeoutJob = null
             _preview.value = PreviewState.Idle
         }
     }
@@ -1091,5 +1133,6 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
         const val TAG = "PocketTorrent"
         const val STOP_TIMEOUT_MS = 3000L
         const val RESUME_DEBOUNCE_MS = 60_000L
+        const val METADATA_TIMEOUT_MS = 45_000L
     }
 }

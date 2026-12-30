@@ -36,7 +36,6 @@ import com.vap.pockettorrent.ui.theme.PocketColors
 object Routes {
     const val DOWNLOADS = "downloads"
     const val ADD = "add"
-    const val NEW_TORRENT = "new_torrent"
     const val SETTINGS = "settings"
     const val DETAIL = "detail/{infoHash}"
 
@@ -67,6 +66,15 @@ fun AppNavHost() {
             }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    val leaveAdd: () -> Unit = {
+        navController.navigate(Routes.DOWNLOADS) {
+            popUpTo(Routes.ADD) {
+                inclusive = true
+            }
+            launchSingleTop = true
         }
     }
 
@@ -105,7 +113,7 @@ fun AppNavHost() {
             composable(Routes.DOWNLOADS) {
                 DownloadsScreen(
                     onAddClick = {
-                        navController.navigate(Routes.NEW_TORRENT)
+                        navigateToTab(Routes.ADD)
                     },
                     onOpenSettings = {
                         navigateToTab(Routes.SETTINGS)
@@ -117,14 +125,8 @@ fun AppNavHost() {
             }
             composable(Routes.ADD) {
                 AddTorrentScreen(
-                    onBack = { navigateToTab(Routes.DOWNLOADS) },
-                    onDone = { navigateToTab(Routes.DOWNLOADS) }
-                )
-            }
-            composable(Routes.NEW_TORRENT) {
-                AddTorrentScreen(
-                    onBack = { navigateToTab(Routes.DOWNLOADS) },
-                    onDone = { navigateToTab(Routes.DOWNLOADS) }
+                    onBack = leaveAdd,
+                    onDone = leaveAdd
                 )
             }
             composable(Routes.SETTINGS) {

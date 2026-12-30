@@ -347,6 +347,7 @@ class TorrentEngine(
         launchOp { sm ->
             val handle = findHandleLocked(sm, hash) ?: return@launchOp
             pauseReasons[hash] = reason
+            clearAutoManaged(handle, reason)
             handle.pause()
             debounceJobs.remove(hash)?.cancel()
             requestSaveResume(handle)
@@ -366,6 +367,7 @@ class TorrentEngine(
             pauseReasons.remove(hash)
             errorHashes.remove(hash)
             handle.resume()
+            restoreAutoManaged(handle)
             updateLocked(sm)
         }
     }
@@ -390,6 +392,7 @@ class TorrentEngine(
                 }
 
                 pauseReasons[hash] = reason
+                clearAutoManaged(handle, reason)
                 handle.pause()
                 requestSaveResume(handle)
             }
@@ -406,6 +409,7 @@ class TorrentEngine(
 
                 pauseReasons.remove(hash)
                 handle.resume()
+                restoreAutoManaged(handle)
             }
             updateLocked(sm)
         }
@@ -436,7 +440,6 @@ class TorrentEngine(
         launchOp { sm ->
             val handle = findHandleLocked(sm, hash) ?: return@launchOp
             errorHashes.remove(hash)
-            pauseReasons.remove(hash)
             autoStopSuppressed.remove(hash)
             handle.forceRecheck()
             updateLocked(sm)
@@ -636,6 +639,12 @@ class TorrentEngine(
                                 cacheFilePathsLocked(handle, st)
                                 requestSaveResume(handle)
                             }
+                            // Приостановленный торрент (preview-добавление или
+                            // restore из resume с paused-флагом) не должен
+                            // стартовать сам: снимаем с авто-очереди.
+                            if (isPaused(st)) {
+                                clearAutoManaged(handle, pauseReasons[hash] ?: PauseReason.USER)
+                            }
                         }
                     }
                 }
@@ -773,6 +782,7 @@ class TorrentEngine(
         pauseReasons.remove(hash)
         errorHashes.remove(hash)
         runCatching { handle.resume() }
+        restoreAutoManaged(handle)
         requestSaveResume(handle)
         clearPreview(hash)
     }
@@ -831,6 +841,7 @@ class TorrentEngine(
         when (action) {
             SeedingStopAction.PAUSE -> {
                 pauseReasons[hash] = PauseReason.SEEDING_STOP
+                clearAutoManaged(handle, PauseReason.SEEDING_STOP)
                 runCatching { handle.pause() }
                 requestSaveResume(handle)
             }
@@ -840,6 +851,28 @@ class TorrentEngine(
             }
 
             SeedingStopAction.NONE -> Unit
+        }
+    }
+
+    /**
+     * Снимает флаг AUTO_MANAGED: приостановленная приложением раздача не
+     * должна возобновляться авто-менеджером libtorrent.
+     */
+    private fun clearAutoManaged(handle: TorrentHandle, reason: PauseReason) {
+        if (!handle.isValid()) return
+        if (AutoManagedRules.clearOnPause(reason)) {
+            runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED) }
+        }
+    }
+
+    /**
+     * Возвращает флаг AUTO_MANAGED после возобновления/активации, чтобы
+     * лимиты active_downloads/active_seeds снова применялись.
+     */
+    private fun restoreAutoManaged(handle: TorrentHandle) {
+        if (!handle.isValid()) return
+        if (AutoManagedRules.restoreOnResume()) {
+            runCatching { handle.setFlags(TorrentFlags.AUTO_MANAGED) }
         }
     }
 

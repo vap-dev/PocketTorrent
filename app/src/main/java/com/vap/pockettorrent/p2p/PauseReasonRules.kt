@@ -26,8 +26,7 @@ internal object PauseReasonRules {
         return requested == PauseReason.USER && existing == PauseReason.USER
     }
 
-    fun canResume(current: PauseReason?, expected: PauseReason?): Boolean {
-        if (expected == null) return true
+    fun canResume(current: PauseReason?, expected: PauseReason): Boolean {
         if (current == expected) return true
         return expected == PauseReason.USER && current == PauseReason.SEEDING_STOP
     }

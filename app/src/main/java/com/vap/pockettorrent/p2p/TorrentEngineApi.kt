@@ -41,7 +41,7 @@ interface TorrentEngineApi {
     fun cancelPreview(infoHash: String)
 
     fun pauseTorrent(hash: String, reason: PauseReason)
-    fun resumeTorrent(hash: String, expectedReason: PauseReason? = null)
+    fun resumeTorrent(hash: String, expectedReason: PauseReason = PauseReason.USER)
     fun pauseActiveByPolicy(reason: PauseReason)
     fun resumePolicyPaused(reason: PauseReason)
 

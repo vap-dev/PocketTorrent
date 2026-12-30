@@ -354,7 +354,7 @@ class TorrentEngine(
         }
     }
 
-    override fun resumeTorrent(hash: String, expectedReason: PauseReason?) {
+    override fun resumeTorrent(hash: String, expectedReason: PauseReason) {
         launchOp { sm ->
             val current = pauseReasons[hash]
             if (!PauseReasonRules.canResume(current, expectedReason)) return@launchOp

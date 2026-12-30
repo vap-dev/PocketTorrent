@@ -158,9 +158,9 @@ class FakeTorrentEngine : TorrentEngineApi {
         }
     }
 
-    override fun resumeTorrent(hash: String, expectedReason: PauseReason?) {
+    override fun resumeTorrent(hash: String, expectedReason: PauseReason) {
         updateTorrent(hash) { t ->
-            if (expectedReason != null && t.pauseReason != expectedReason) return@updateTorrent t
+            if (!PauseReasonRules.canResume(t.pauseReason, expectedReason)) return@updateTorrent t
             t.copy(
                 status = if (t.progress >= 1f) TorrentUiStatus.SEEDING else TorrentUiStatus.DOWNLOADING,
                 pauseReason = null

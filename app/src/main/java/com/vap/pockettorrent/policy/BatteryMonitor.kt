@@ -161,22 +161,18 @@ class AndroidBatteryMonitor(
     }
 
     private fun applyPolicy(percent: Int?, charging: Boolean?) {
-        val shouldPause = (chargingOnly && charging == false) ||
-            (percent != null && percent < threshold)
+        when (BatteryPolicy.action(percent, charging, threshold, chargingOnly)) {
+            BatteryPolicyAction.PAUSE ->
+                engine.pauseActiveByPolicy(PauseReason.BATTERY_POLICY)
 
-        val shouldResume = !shouldPause &&
-            percent != null &&
-            percent >= threshold + HYSTERESIS_PERCENT &&
-            (!chargingOnly || charging == true)
+            BatteryPolicyAction.RESUME ->
+                engine.resumePolicyPaused(PauseReason.BATTERY_POLICY)
 
-        when {
-            shouldPause -> engine.pauseActiveByPolicy(PauseReason.BATTERY_POLICY)
-            shouldResume -> engine.resumePolicyPaused(PauseReason.BATTERY_POLICY)
+            BatteryPolicyAction.NONE -> Unit
         }
     }
 
     private companion object {
         const val TAG = "BatteryMonitor"
-        const val HYSTERESIS_PERCENT = 5
     }
 }

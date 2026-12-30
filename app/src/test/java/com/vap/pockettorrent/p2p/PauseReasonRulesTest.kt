@@ -1,0 +1,113 @@
+package com.vap.pockettorrent.p2p
+
+import com.vap.pockettorrent.p2p.model.PauseReason
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PauseReasonRulesTest {
+
+    @Test
+    fun `USER resume clears SEEDING_STOP`() {
+        assertTrue(PauseReasonRules.canResume(PauseReason.SEEDING_STOP, PauseReason.USER))
+        assertTrue(PauseReasonRules.canResume(PauseReason.USER, PauseReason.USER))
+    }
+
+    @Test
+    fun `USER resume does not clear policy pauses`() {
+        assertFalse(PauseReasonRules.canResume(PauseReason.WIFI_POLICY, PauseReason.USER))
+        assertFalse(PauseReasonRules.canResume(PauseReason.BATTERY_POLICY, PauseReason.USER))
+    }
+
+    @Test
+    fun `unconditional resume keeps existing manual behavior`() {
+        assertTrue(PauseReasonRules.canResume(PauseReason.USER, null))
+        assertTrue(PauseReasonRules.canResume(PauseReason.SEEDING_STOP, null))
+        assertTrue(PauseReasonRules.canResume(PauseReason.WIFI_POLICY, null))
+        assertTrue(PauseReasonRules.canResume(null, null))
+    }
+
+    @Test
+    fun `explicit reason clears only the same reason`() {
+        assertTrue(PauseReasonRules.canResume(PauseReason.WIFI_POLICY, PauseReason.WIFI_POLICY))
+        assertFalse(PauseReasonRules.canResume(PauseReason.SEEDING_STOP, PauseReason.WIFI_POLICY))
+    }
+
+    @Test
+    fun `stale SEEDING_STOP can be replaced by any policy or manual pause`() {
+        for (requested in PauseReason.values()) {
+            assertTrue(
+                "Ожидалось, что $requested заменит stale SEEDING_STOP",
+                PauseReasonRules.canPauseByPolicy(
+                    active = true,
+                    finished = true,
+                    seeding = true,
+                    existing = PauseReason.SEEDING_STOP,
+                    requested = requested
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `USER pause is protected from policies`() {
+        assertFalse(
+            PauseReasonRules.canPauseByPolicy(
+                active = true,
+                finished = false,
+                seeding = false,
+                existing = PauseReason.USER,
+                requested = PauseReason.WIFI_POLICY
+            )
+        )
+        assertFalse(
+            PauseReasonRules.canPauseByPolicy(
+                active = true,
+                finished = false,
+                seeding = false,
+                existing = PauseReason.USER,
+                requested = PauseReason.BATTERY_POLICY
+            )
+        )
+        assertTrue(
+            PauseReasonRules.canPauseByPolicy(
+                active = true,
+                finished = false,
+                seeding = false,
+                existing = PauseReason.USER,
+                requested = PauseReason.USER
+            )
+        )
+    }
+
+    @Test
+    fun `policy pause is allowed only for active handles that are still seeded or downloading`() {
+        assertFalse(
+            PauseReasonRules.canPauseByPolicy(
+                active = false,
+                finished = false,
+                seeding = false,
+                existing = null,
+                requested = PauseReason.WIFI_POLICY
+            )
+        )
+        assertFalse(
+            PauseReasonRules.canPauseByPolicy(
+                active = true,
+                finished = true,
+                seeding = false,
+                existing = null,
+                requested = PauseReason.WIFI_POLICY
+            )
+        )
+        assertTrue(
+            PauseReasonRules.canPauseByPolicy(
+                active = true,
+                finished = true,
+                seeding = true,
+                existing = null,
+                requested = PauseReason.WIFI_POLICY
+            )
+        )
+    }
+}

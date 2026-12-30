@@ -100,6 +100,12 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
     /** Причины паузы, выставленные пользователем/политиками. */
     private val pauseReasons = mutableMapOf<String, PauseReason>()
 
+    /**
+     * Hash, для которых пользователь вручную возобновил раздачу после
+     * SEEDING_STOP. Подавляет повторный автостоп до force-recheck/перезапуска.
+     */
+    private val autoStopSuppressed = mutableSetOf<String>()
+
     /** Torrents, для которых ожидается/показан предпросмотр. */
     private val previewSaveDirs = mutableMapOf<String, File>()
     private var currentPreviewHash: String? = null
@@ -343,9 +349,12 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
     override fun resumeTorrent(hash: String, expectedReason: PauseReason?) {
         launchOp { sm ->
             val current = pauseReasons[hash]
-            if (expectedReason != null && current != expectedReason) return@launchOp
+            if (!PauseReasonRules.canResume(current, expectedReason)) return@launchOp
 
             val handle = findHandleLocked(sm, hash) ?: return@launchOp
+            if (current == PauseReason.SEEDING_STOP) {
+                autoStopSuppressed += hash
+            }
             pauseReasons.remove(hash)
             errorHashes.remove(hash)
             handle.resume()
@@ -361,17 +370,16 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
                 val hash = handle.infoHash().toHex()
 
                 if (isPaused(st)) return@forEach
-                val existing = pauseReasons[hash]
-                // Ручная пауза должна срабатывать, даже если после сбоя
-                // авто-стопа остался SEEDING_STOP, но handle не был поставлен
-                // на паузу. Политики не перебивают ручную причину.
-                if (existing != null &&
-                    !(reason == PauseReason.USER &&
-                        (existing == PauseReason.USER || existing == PauseReason.SEEDING_STOP))
+                if (!PauseReasonRules.canPauseByPolicy(
+                        active = true,
+                        finished = st.isFinished(),
+                        seeding = st.isSeeding(),
+                        existing = pauseReasons[hash],
+                        requested = reason
+                    )
                 ) {
                     return@forEach
                 }
-                if (st.isFinished() && !st.isSeeding()) return@forEach
 
                 pauseReasons[hash] = reason
                 handle.pause()
@@ -404,6 +412,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             }
 
             pauseReasons.remove(hash)
+            autoStopSuppressed.remove(hash)
             errorHashes.remove(hash)
             pendingSaves.remove(hash)?.complete(Unit)
             debounceJobs.remove(hash)?.cancel()
@@ -419,6 +428,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             val handle = findHandleLocked(sm, hash) ?: return@launchOp
             errorHashes.remove(hash)
             pauseReasons.remove(hash)
+            autoStopSuppressed.remove(hash)
             handle.forceRecheck()
             updateLocked(sm)
         }
@@ -610,9 +620,12 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
                             applyPreviewConfirmLocked(handle, hash, selected)
                         }
                         val st = runCatching { handle.status() }.getOrNull()
-                        if (st != null && st.hasMetadata()) {
-                            cacheFilePathsLocked(handle, st)
-                            requestSaveResume(handle)
+                        if (st != null) {
+                            applySeedingStopLocked(handle, st, hash)
+                            if (st.hasMetadata()) {
+                                cacheFilePathsLocked(handle, st)
+                                requestSaveResume(handle)
+                            }
                         }
                     }
                 }
@@ -667,10 +680,6 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
                 val handle = findHandleLocked(sm, hash) ?: return
                 if (!handle.isValid()) return
 
-                if (settings.autoStopSeeding && pauseReasons[hash] == null) {
-                    pauseReasons[hash] = PauseReason.SEEDING_STOP
-                    runCatching { handle.pause() }
-                }
                 requestSaveResume(handle)
                 updateLocked(sm)
             }
@@ -783,6 +792,43 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
     }
 
     /**
+     * Единое правило автостопа: используется при появлении handle после
+     * restore, в TorrentFinished и в stats-loop. На paused handle причину
+     * SEEDING_STOP не выставляет — иначе она станет stale после применения
+     * resume-флагов.
+     */
+    private fun applySeedingStopLocked(
+        handle: TorrentHandle,
+        st: TorrentStatus,
+        hash: String
+    ) {
+        val action = SeedingStopRules.decide(
+            paused = isPaused(st),
+            finished = st.isFinished(),
+            seeding = st.isSeeding(),
+            autoStopSeeding = settings.autoStopSeeding,
+            ratio = ratioOf(st),
+            ratioLimit = settings.ratioLimit,
+            currentReason = pauseReasons[hash],
+            autoStopSuppressed = hash in autoStopSuppressed
+        )
+
+        when (action) {
+            SeedingStopAction.PAUSE -> {
+                pauseReasons[hash] = PauseReason.SEEDING_STOP
+                runCatching { handle.pause() }
+                requestSaveResume(handle)
+            }
+
+            SeedingStopAction.CLEAR_STALE_REASON -> {
+                pauseReasons.remove(hash)
+            }
+
+            SeedingStopAction.NONE -> Unit
+        }
+    }
+
+    /**
      * Debounce-сохранение resume по STATE_CHANGED (SPEC 8.3): не чаще одного
      * раза в 60 секунд на торрент.
      */
@@ -809,19 +855,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             val st = runCatching { handle.status() }.getOrNull() ?: continue
             val hash = handle.infoHash().toHex()
 
-            if (!isPaused(st) && pauseReasons[hash] == null) {
-                val autoStop = settings.autoStopSeeding &&
-                    st.isFinished() &&
-                    st.isSeeding()
-                val ratioStop = settings.ratioLimit > 0.0 &&
-                    st.isSeeding() &&
-                    ratioOf(st) >= settings.ratioLimit
-                if (autoStop || ratioStop) {
-                    pauseReasons[hash] = PauseReason.SEEDING_STOP
-                    runCatching { handle.pause() }
-                    requestSaveResume(handle)
-                }
-            }
+            applySeedingStopLocked(handle, st, hash)
 
             cacheFilePathsLocked(handle, st)
             result += toStateUi(handle, st, hash)

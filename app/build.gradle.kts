@@ -27,7 +27,7 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
 
-        buildConfigField("boolean", "FAKE_ENGINE", "true")
+        buildConfigField("boolean", "FAKE_ENGINE", "false")
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

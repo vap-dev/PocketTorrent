@@ -20,6 +20,14 @@ class PauseReasonRulesTest {
     }
 
     @Test
+    fun `UI manual resume uses USER and keeps policy pauses`() {
+        assertFalse(PauseReasonRules.canResume(PauseReason.WIFI_POLICY, PauseReason.USER))
+        assertFalse(PauseReasonRules.canResume(PauseReason.BATTERY_POLICY, PauseReason.USER))
+        assertTrue(PauseReasonRules.canResume(PauseReason.SEEDING_STOP, PauseReason.USER))
+        assertTrue(PauseReasonRules.canResume(PauseReason.USER, PauseReason.USER))
+    }
+
+    @Test
     fun `unconditional resume keeps existing manual behavior`() {
         assertTrue(PauseReasonRules.canResume(PauseReason.USER, null))
         assertTrue(PauseReasonRules.canResume(PauseReason.SEEDING_STOP, null))

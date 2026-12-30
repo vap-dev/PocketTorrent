@@ -125,7 +125,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 engine.start()
-                engine.resumeTorrent(event.hash)
+                engine.resumeTorrent(event.hash, PauseReason.USER)
             }
 
             is DownloadsEvent.Delete ->

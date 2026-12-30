@@ -1,12 +1,6 @@
 package com.vap.pockettorrent.ui.nav
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -20,9 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -30,10 +22,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.vap.pockettorrent.BuildConfig
 import com.vap.pockettorrent.ui.add.AddTorrentScreen
 import com.vap.pockettorrent.ui.detail.DetailScreen
 import com.vap.pockettorrent.ui.downloads.DownloadsScreen
+import com.vap.pockettorrent.ui.settings.SettingsScreen
 import com.vap.pockettorrent.ui.theme.PocketColors
 
 object Routes {
@@ -153,47 +145,5 @@ fun AppNavHost() {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsScreen() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PocketColors.Background)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "Настройки",
-            style = MaterialTheme.typography.titleLarge,
-            color = PocketColors.TextPrimary
-        )
-        Box(modifier = Modifier.padding(top = 8.dp))
-        Text(
-            text = "Настройки появятся в итерации 6",
-            style = MaterialTheme.typography.bodyMedium,
-            color = PocketColors.TextSecondary
-        )
-        Box(modifier = Modifier.padding(top = 32.dp))
-        Text(
-            text = "PocketTorrent",
-            style = MaterialTheme.typography.bodyLarge,
-            color = PocketColors.TextPrimary
-        )
-        Box(modifier = Modifier.padding(top = 4.dp))
-        Text(
-            text = "Версия ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})",
-            style = MaterialTheme.typography.bodyMedium,
-            color = PocketColors.TextSecondary
-        )
-        Box(modifier = Modifier.padding(top = 4.dp))
-        Text(
-            text = "Сборка от ${BuildConfig.BUILD_TIME}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = PocketColors.TextSecondary
-        )
     }
 }

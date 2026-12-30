@@ -143,12 +143,14 @@ class AndroidNetworkMonitor(
         if (!force && lastOnWifi == onWifi) return
         lastOnWifi = onWifi
 
-        if (!wifiOnly) return
+        when (NetworkPolicy.action(onWifi, wifiOnly)) {
+            NetworkPolicyAction.PAUSE ->
+                engine.pauseActiveByPolicy(PauseReason.WIFI_POLICY)
 
-        if (onWifi) {
-            engine.resumePolicyPaused(PauseReason.WIFI_POLICY)
-        } else {
-            engine.pauseActiveByPolicy(PauseReason.WIFI_POLICY)
+            NetworkPolicyAction.RESUME ->
+                engine.resumePolicyPaused(PauseReason.WIFI_POLICY)
+
+            NetworkPolicyAction.NONE -> Unit
         }
     }
 

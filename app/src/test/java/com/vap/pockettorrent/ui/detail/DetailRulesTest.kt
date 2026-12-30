@@ -131,6 +131,12 @@ class DetailRulesTest {
     }
 
     @Test
+    fun `unknown total seed and peer counts are shown as dash`() {
+        assertEquals("0 (—)", DetailRules.connectedTotalText(0, -1))
+        assertEquals("3 (12)", DetailRules.connectedTotalText(3, 12))
+    }
+
+    @Test
     fun `tracker url validation accepts standard tracker schemes`() {
         assertTrue(DetailRules.isValidTrackerUrl("udp://tracker.example:1337/announce"))
         assertTrue(DetailRules.isValidTrackerUrl("https://tracker.example/announce"))

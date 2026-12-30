@@ -78,6 +78,10 @@ object DetailRules {
         return true
     }
 
+    /** libtorrent возвращает -1, когда общее число сидов/пиров неизвестно. */
+    fun connectedTotalText(connected: Int, total: Int): String =
+        if (total < 0) "$connected (—)" else "$connected ($total)"
+
     fun priorityLabel(priority: FilePriorityUi): String = when (priority) {
         FilePriorityUi.SKIP -> "Пропустить"
         FilePriorityUi.NORMAL -> "Обычный"

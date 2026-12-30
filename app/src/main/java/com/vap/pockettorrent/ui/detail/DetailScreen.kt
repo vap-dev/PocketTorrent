@@ -64,7 +64,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vap.pockettorrent.p2p.PauseReasonRules
 import com.vap.pockettorrent.p2p.model.FilePriorityUi
@@ -95,6 +94,7 @@ fun DetailScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showFileChoice by remember { mutableStateOf(false) }
+    var showFolderBrowser by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onBack)
 
@@ -131,16 +131,7 @@ fun DetailScreen(
         }
     }
 
-    val openFolder: () -> Unit = {
-        val path = state.detail?.savePath.orEmpty()
-        if (!launchFolder(context, path)) {
-            Toast.makeText(
-                context,
-                "Не удалось открыть папку",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
+    val openFolder: () -> Unit = { showFolderBrowser = true }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -294,6 +285,18 @@ fun DetailScreen(
         )
     }
 
+    if (showFolderBrowser && state.detail != null) {
+        FolderBrowserDialog(
+            rootPath = state.detail!!.savePath,
+            files = state.detail!!.files,
+            onOpenFile = { index ->
+                showFolderBrowser = false
+                openFile(index)
+            },
+            onDismiss = { showFolderBrowser = false }
+        )
+    }
+
     if (showDeleteDialog && state.detail != null) {
         DeleteTorrentDialog(
             name = state.detail!!.state.name,
@@ -358,13 +361,19 @@ private fun OverviewTab(
                 StatCard(
                     modifier = Modifier.weight(1f),
                     title = "Сиды",
-                    value = "${detail.seedsConnected} (${detail.seedsTotal})",
+                    value = DetailRules.connectedTotalText(
+                        detail.seedsConnected,
+                        detail.seedsTotal
+                    ),
                     caption = "подключено (всего)"
                 )
                 StatCard(
                     modifier = Modifier.weight(1f),
                     title = "Пиры",
-                    value = "${detail.peersConnected} (${detail.peersTotal})",
+                    value = DetailRules.connectedTotalText(
+                        detail.peersConnected,
+                        detail.peersTotal
+                    ),
                     caption = "подключено (всего)"
                 )
             }
@@ -846,6 +855,113 @@ private fun CompactFileProgress(file: FileStateUi) {
 }
 
 @Composable
+private fun FolderBrowserDialog(
+    rootPath: String,
+    files: List<FileStateUi>,
+    onOpenFile: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var currentPath by rememberSaveable(rootPath) {
+        mutableStateOf(rootPath)
+    }
+    val root = remember(rootPath) { File(rootPath) }
+    val current = remember(currentPath) { File(currentPath) }
+    val fileByPath = remember(files, rootPath) {
+        files.associateBy { File(rootPath, it.path).absolutePath }
+    }
+    val entries = remember(currentPath) {
+        current.listFiles()
+            ?.sortedWith(
+                compareBy<File> { !it.isDirectory }
+                    .thenBy { it.name.lowercase() }
+            )
+            ?: emptyList()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Папка") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = current.absolutePath.ifBlank { rootPath },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                if (current.absolutePath != root.absolutePath &&
+                    current.parentFile != null
+                ) {
+                    TextButton(
+                        onClick = {
+                            currentPath = current.parentFile?.absolutePath
+                                ?: rootPath
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Наверх")
+                    }
+                }
+                if (!current.isDirectory) {
+                    Text(
+                        text = "Папка недоступна",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (entries.isEmpty()) {
+                    Text(
+                        text = "Папка пуста",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                entries.forEach { entry ->
+                    if (entry.isDirectory) {
+                        TextButton(
+                            onClick = { currentPath = entry.absolutePath },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Папка: ${entry.name}",
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        val file = fileByPath[entry.absolutePath]
+                        val complete = file != null &&
+                            DetailRules.run { file.isComplete() }
+                        TextButton(
+                            onClick = { file?.let { onOpenFile(it.index) } },
+                            enabled = file != null &&
+                                file.openable &&
+                                complete,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = entry.name,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть")
+            }
+        }
+    )
+}
+
+@Composable
 private fun OpenChoiceDialog(
     detail: TorrentDetailUi,
     onOpenFile: (Int) -> Unit,
@@ -997,27 +1113,4 @@ private fun launchFile(context: Context, uri: Uri) {
             Toast.LENGTH_SHORT
         ).show()
     }
-}
-
-private fun launchFolder(context: Context, path: String): Boolean {
-    if (path.isBlank()) return false
-    val directory = File(path)
-    if (!directory.isDirectory) return false
-
-    val uri = runCatching {
-        FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            directory
-        )
-    }.getOrNull() ?: return false
-
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, "vnd.android.document/directory")
-        clipData = ClipData.newRawUri("", uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    return runCatching {
-        context.startActivity(Intent.createChooser(intent, "Открыть папку"))
-    }.isSuccess
 }

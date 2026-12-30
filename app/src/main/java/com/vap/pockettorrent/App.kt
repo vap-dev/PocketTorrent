@@ -12,9 +12,16 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        val restoredUserStopped = runBlocking {
-            container.settingsRepository.userStopped.first()
+        runBlocking {
+            TorrentForegroundService.restoreUserStopped(
+                container.settingsRepository.userStopped.first()
+            )
+            // Применяем персистентные настройки к движку до запуска сервиса,
+            // чтобы он не стартовал с дефолтными UserSettings().
+            SettingsBootstrap(
+                settings = container.settingsRepository.settings,
+                applyToEngine = { container.torrentEngine.applyUserSettings(it) }
+            ).run()
         }
-        TorrentForegroundService.restoreUserStopped(restoredUserStopped)
     }
 }

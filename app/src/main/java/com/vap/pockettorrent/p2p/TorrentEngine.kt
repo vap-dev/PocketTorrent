@@ -484,6 +484,13 @@ class TorrentEngine(
     override fun applyUserSettings(settings: UserSettings) {
         val normalized = settings.normalized()
         this.settings = normalized
+        Log.i(
+            TAG,
+            "Настройки движка: autoStopSeeding=${normalized.autoStopSeeding}, " +
+                "dht=${normalized.dht}, pex=${normalized.pex}, " +
+                "dlLimit=${normalized.downloadLimitBytes}, ulLimit=${normalized.uploadLimitBytes}, " +
+                "maxDl=${normalized.maxActiveDownloads}, maxSeed=${normalized.maxActiveSeeds}"
+        )
 
         launchOp { sm ->
             sm.applySettings(buildSettingsPack(normalized))

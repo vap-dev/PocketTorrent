@@ -24,12 +24,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.vap.pockettorrent.BuildConfig
 import com.vap.pockettorrent.ui.add.AddTorrentScreen
+import com.vap.pockettorrent.ui.detail.DetailScreen
 import com.vap.pockettorrent.ui.downloads.DownloadsScreen
 import com.vap.pockettorrent.ui.theme.PocketColors
 
@@ -81,24 +84,26 @@ fun AppNavHost() {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar(
-                containerColor = PocketColors.NavBackground
-            ) {
-                tabs.forEach { tab ->
-                    val selected = currentRoute == tab.route
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { navigateToTab(tab.route) },
-                        icon = {
-                            val icon = when (tab.route) {
-                                Routes.DOWNLOADS -> Icons.Filled.Download
-                                Routes.ADD -> Icons.Filled.Add
-                                else -> Icons.Filled.Settings
-                            }
-                            Icon(icon, contentDescription = tab.label)
-                        },
-                        label = { Text(tab.label) }
-                    )
+            if (currentRoute != Routes.DETAIL) {
+                NavigationBar(
+                    containerColor = PocketColors.NavBackground
+                ) {
+                    tabs.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { navigateToTab(tab.route) },
+                            icon = {
+                                val icon = when (tab.route) {
+                                    Routes.DOWNLOADS -> Icons.Filled.Download
+                                    Routes.ADD -> Icons.Filled.Add
+                                    else -> Icons.Filled.Settings
+                                }
+                                Icon(icon, contentDescription = tab.label)
+                            },
+                            label = { Text(tab.label) }
+                        )
+                    }
                 }
             }
         }
@@ -132,37 +137,22 @@ fun AppNavHost() {
             composable(Routes.SETTINGS) {
                 SettingsScreen()
             }
-            composable(Routes.DETAIL) {
-                PlaceholderScreen(
-                    title = "Детали раздачи",
-                    subtitle = "Экран деталей появится в итерации 5"
+            composable(
+                route = Routes.DETAIL,
+                arguments = listOf(
+                    navArgument("infoHash") {
+                        type = NavType.StringType
+                    }
+                )
+            ) { entry ->
+                DetailScreen(
+                    infoHash = entry.arguments
+                        ?.getString("infoHash")
+                        .orEmpty(),
+                    onBack = { navController.popBackStack() }
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PlaceholderScreen(title: String, subtitle: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PocketColors.Background)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = PocketColors.TextPrimary
-        )
-        Box(modifier = Modifier.padding(top = 8.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = PocketColors.TextSecondary
-        )
     }
 }
 

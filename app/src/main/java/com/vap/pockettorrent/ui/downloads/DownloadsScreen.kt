@@ -62,6 +62,7 @@ import com.vap.pockettorrent.p2p.model.SessionStatsUi
 import com.vap.pockettorrent.p2p.model.TorrentStateUi
 import com.vap.pockettorrent.p2p.model.TorrentUiStatus
 import com.vap.pockettorrent.ui.format.Formatters
+import com.vap.pockettorrent.ui.format.TorrentStatusText
 import com.vap.pockettorrent.ui.theme.PocketColors
 
 private val ACTIVE_STATUSES = setOf(
@@ -357,7 +358,7 @@ private fun TorrentCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = statusLabel(torrent.status),
+                        text = TorrentStatusText.statusLabel(torrent.status),
                         style = MaterialTheme.typography.labelMedium,
                         color = statusColor(torrent.status)
                     )
@@ -542,17 +543,6 @@ private fun filterLabel(filter: DownloadsFilter): String = when (filter) {
     DownloadsFilter.ALL -> "Все"
     DownloadsFilter.DOWNLOADING -> "Загрузки"
     DownloadsFilter.COMPLETED -> "Завершённые"
-}
-
-private fun statusLabel(status: TorrentUiStatus): String = when (status) {
-    TorrentUiStatus.DOWNLOADING -> "Загрузка"
-    TorrentUiStatus.SEEDING -> "Раздача"
-    TorrentUiStatus.PAUSED -> "Пауза"
-    TorrentUiStatus.WAITING_WIFI -> "Ожидание Wi-Fi"
-    TorrentUiStatus.WAITING_BATTERY -> "Ожидание зарядки"
-    TorrentUiStatus.CHECKING -> "Проверка"
-    TorrentUiStatus.COMPLETED -> "Завершено"
-    TorrentUiStatus.ERROR -> "Ошибка"
 }
 
 private fun statusColor(status: TorrentUiStatus): Color = when (status) {

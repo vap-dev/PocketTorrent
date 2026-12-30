@@ -15,8 +15,11 @@ import java.nio.file.StandardCopyOption
  * Хранилище fastresume-данных движка.
  *
  * Файлы лежат во внутренней директории приложения:
- * - `filesDir/torrents/<hash>.resume` — данные `saveResumeData`;
+ * - `filesDir/resume/<hash>.resume` — данные `saveResumeData`;
  * - `filesDir/torrents/<hash>.torrent` — копия `.torrent`.
+ *
+ * Старые `.resume` из `filesDir/torrents` переносятся идемпотентно при
+ * первом обращении и не удаляются, если целевой файл уже существует.
  *
  * Запись атомарная: временный файл + `rename`/`Files.move` в пределах одной
  * файловой системы. Все операции сериализованы [Mutex].
@@ -24,12 +27,12 @@ import java.nio.file.StandardCopyOption
 class FastResumeStorage(context: Context) {
 
     private val mutex = Mutex()
-    private val rootDir = File(context.filesDir, "torrents")
-    private val resumeDir = rootDir
-    private val torrentDir = rootDir
+    private val torrentDir = File(context.filesDir, "torrents")
+    private val resumeDir = File(context.filesDir, "resume")
 
     init {
-        rootDir.mkdirs()
+        torrentDir.mkdirs()
+        resumeDir.mkdirs()
     }
 
     suspend fun writeResume(hash: String, bytes: ByteArray) {
@@ -40,7 +43,18 @@ class FastResumeStorage(context: Context) {
         write(torrentDir, torrentFile(hash), bytes)
     }
 
-    suspend fun readResume(hash: String): ByteArray? = read(resumeDir, resumeFile(hash))
+    suspend fun readResume(hash: String): ByteArray? = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val target = resumeFile(hash)
+            if (target.isFile) return@withContext target.readBytes()
+
+            val legacy = legacyResumeFile(hash)
+            if (!legacy.isFile) return@withContext null
+
+            LegacyResumeMigration.migrate(torrentDir, resumeDir)
+            if (target.isFile) target.readBytes() else legacy.readBytes()
+        }
+    }
 
     suspend fun readTorrent(hash: String): ByteArray? = read(torrentDir, torrentFile(hash))
 
@@ -48,20 +62,31 @@ class FastResumeStorage(context: Context) {
         mutex.withLock {
             withContext(Dispatchers.IO) {
                 resumeFile(hash).delete()
+                legacyResumeFile(hash).delete()
                 torrentFile(hash).delete()
                 tempOf(resumeFile(hash)).delete()
+                tempOf(legacyResumeFile(hash)).delete()
                 tempOf(torrentFile(hash)).delete()
             }
         }
     }
 
-    /** Список hash, для которых есть `.resume`. */
+    /** Список hash, для которых есть `.resume`; старые файлы сначала переносятся. */
     suspend fun listHashes(): List<String> = mutex.withLock {
         withContext(Dispatchers.IO) {
-            resumeDir.listFiles { file -> file.isFile && file.name.endsWith(RESUME_SUFFIX) }
-                ?.map { it.name.removeSuffix(RESUME_SUFFIX) }
-                ?.sorted()
-                ?: emptyList()
+            LegacyResumeMigration.migrate(torrentDir, resumeDir)
+
+            val current = resumeDir.listFiles { file ->
+                file.isFile && file.name.endsWith(RESUME_SUFFIX)
+            } ?: emptyArray()
+            val legacy = torrentDir.listFiles { file ->
+                file.isFile && file.name.endsWith(RESUME_SUFFIX)
+            } ?: emptyArray()
+
+            (current + legacy)
+                .map { it.name.removeSuffix(RESUME_SUFFIX) }
+                .distinct()
+                .sorted()
         }
     }
 
@@ -103,6 +128,9 @@ class FastResumeStorage(context: Context) {
     }
 
     private fun resumeFile(hash: String): File = File(resumeDir, "${sanitize(hash)}$RESUME_SUFFIX")
+
+    private fun legacyResumeFile(hash: String): File =
+        File(torrentDir, "${sanitize(hash)}$RESUME_SUFFIX")
 
     private fun torrentFile(hash: String): File = File(torrentDir, "${sanitize(hash)}$TORRENT_SUFFIX")
 

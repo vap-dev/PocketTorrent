@@ -222,6 +222,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
                 if (paused) pauseReasons[hash] = PauseReason.USER
                 currentPreviewHash = hash
                 _preview.value = PreviewState.LoadingMetadata
+                updateLocked(sm)
                 previewTimeoutJob = scope.launch {
                     delay(METADATA_TIMEOUT_MS)
                     ioMutex.withLock {
@@ -287,6 +288,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             if (paused) pauseReasons[hash] = PauseReason.USER
             currentPreviewHash = hash
             _preview.value = buildPreview(info, hash, saveDir, seeds = 0, peers = 0)
+            updateLocked(sm)
 
             runCatching { storage.writeTorrent(hash, torrentBytes) }
             sm.swig().async_add_torrent(params.swig())
@@ -359,7 +361,16 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
                 val hash = handle.infoHash().toHex()
 
                 if (isPaused(st)) return@forEach
-                if (pauseReasons[hash] != null) return@forEach
+                val existing = pauseReasons[hash]
+                // Ручная пауза должна срабатывать, даже если после сбоя
+                // авто-стопа остался SEEDING_STOP, но handle не был поставлен
+                // на паузу. Политики не перебивают ручную причину.
+                if (existing != null &&
+                    !(reason == PauseReason.USER &&
+                        (existing == PauseReason.USER || existing == PauseReason.SEEDING_STOP))
+                ) {
+                    return@forEach
+                }
                 if (st.isFinished() && !st.isSeeding()) return@forEach
 
                 pauseReasons[hash] = reason
@@ -570,12 +581,12 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
     private suspend fun handleEventLocked(event: EngineEvent) {
         when (event) {
             is EngineEvent.AddTorrent -> {
-                val hash = hashOf(event.params)
-                if (event.error.isError()) {
+                val hash = event.infoHash
+                if (event.isError) {
                     if (hash != null && previewSaveDirs.containsKey(hash)) {
                         clearPreview(hash)
                         _preview.value = PreviewState.Error(
-                            message = "Не удалось добавить торрент: ${event.error.message}",
+                            message = "Не удалось добавить торрент: ${event.errorMessage}",
                             retryable = true
                         )
                     }
@@ -609,102 +620,108 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             }
 
             is EngineEvent.MetadataReceived -> {
-                val handle = event.handle
-                if (!handle.isValid()) return
-                val hash = handle.infoHash().toHex()
-
-                val ti = safeTorrentInfo(handle)
-                if (ti != null) {
-                    if (hash == currentPreviewHash) {
-                        previewTimeoutJob?.cancel()
-                        previewTimeoutJob = null
-                    }
-                    filePathCache = filePathCache + (hash to filePaths(ti))
-                    val saveDir = previewSaveDirs[hash]
-                    if (hash == currentPreviewHash && saveDir != null) {
-                        val st = runCatching { handle.status() }.getOrNull()
-                        _preview.value = buildPreview(
-                            ti = ti,
+                val hash = event.infoHash
+                if (hash == currentPreviewHash) {
+                    previewTimeoutJob?.cancel()
+                    previewTimeoutJob = null
+                }
+                if (event.files.isNotEmpty()) {
+                    filePathCache = filePathCache + (hash to event.files.map { it.path })
+                }
+                val saveDir = previewSaveDirs[hash]
+                if (hash == currentPreviewHash && saveDir != null) {
+                    if (event.files.isNotEmpty()) {
+                        _preview.value = buildPreviewFromSnapshot(
                             hash = hash,
+                            name = event.name,
+                            totalSize = event.totalSize,
+                            files = event.files,
                             saveDir = saveDir,
-                            seeds = st?.numSeeds() ?: 0,
-                            peers = st?.numPeers() ?: 0
+                            seeds = event.seeds,
+                            peers = event.peers
                         )
+                    } else {
+                        val handle = session?.let { findHandleLocked(it, hash) }
+                        val ti = handle?.let { safeTorrentInfo(it) }
+                        if (ti != null) {
+                            _preview.value = buildPreview(
+                                ti = ti,
+                                hash = hash,
+                                saveDir = saveDir,
+                                seeds = event.seeds,
+                                peers = event.peers
+                            )
+                        }
                     }
                 }
 
-                requestSaveResume(handle)
+                session?.let { sm ->
+                    findHandleLocked(sm, hash)?.let { requestSaveResume(it) }
+                }
                 session?.let { updateLocked(it) }
             }
 
             is EngineEvent.TorrentFinished -> {
-                val handle = event.handle
+                val hash = event.infoHash
+                val sm = session ?: return
+                val handle = findHandleLocked(sm, hash) ?: return
                 if (!handle.isValid()) return
-                val hash = handle.infoHash().toHex()
 
-                if (settings.autoStopSeeding) {
+                if (settings.autoStopSeeding && pauseReasons[hash] == null) {
                     pauseReasons[hash] = PauseReason.SEEDING_STOP
                     runCatching { handle.pause() }
                 }
                 requestSaveResume(handle)
-                session?.let { updateLocked(it) }
+                updateLocked(sm)
             }
 
             is EngineEvent.StateChanged -> {
-                if (event.handle.isValid()) {
-                    scheduleResumeSave(event.handle)
+                session?.let { sm ->
+                    findHandleLocked(sm, event.infoHash)?.let { scheduleResumeSave(it) }
                 }
                 session?.let { updateLocked(it) }
             }
 
             is EngineEvent.SaveResumeData -> {
-                saveResumeDataLocked(event.params)
+                saveResumeDataLocked(event)
             }
 
             is EngineEvent.SaveResumeDataFailed -> {
-                val handle = event.handle
-                val hash = if (handle.isValid()) handle.infoHash().toHex() else null
+                val hash = event.infoHash
                 Log.w(
                     TAG,
-                    "saveResumeData failed${hash?.let { " для $it" } ?: ""}: ${event.error.message}"
+                    "saveResumeData failed${hash?.let { " для $it" } ?: ""}: ${event.errorMessage}"
                 )
                 if (hash != null) pendingSaves.remove(hash)?.complete(Unit)
             }
 
             is EngineEvent.TorrentError -> {
-                val handle = event.handle
+                val hash = event.infoHash
+                val sm = session ?: return
+                val handle = findHandleLocked(sm, hash) ?: return
                 if (!handle.isValid()) return
-                val hash = handle.infoHash().toHex()
                 errorHashes += hash
                 Log.e(
                     TAG,
-                    "Ошибка торрента $hash: ${event.error.message} (${event.filename})"
+                    "Ошибка торрента $hash: ${event.errorMessage} (${event.filename})"
                 )
                 requestSaveResume(handle)
-                session?.let { updateLocked(it) }
+                updateLocked(sm)
             }
         }
     }
 
-    private suspend fun saveResumeDataLocked(params: AddTorrentParams) {
-        val hash = hashOf(params) ?: return
-
-        val resumeBytes = runCatching { AddTorrentParams.writeResumeDataBuf(params) }
-            .getOrElse { t ->
-                Log.w(TAG, "Не удалось получить resume-data для $hash", t)
-                null
-            }
+    private suspend fun saveResumeDataLocked(event: EngineEvent.SaveResumeData) {
+        val hash = event.infoHash
+        val resumeBytes = event.resumeBytes
         if (resumeBytes != null && resumeBytes.isNotEmpty()) {
             runCatching { storage.writeResume(hash, resumeBytes) }
                 .onFailure { Log.w(TAG, "Не удалось записать resume для $hash", it) }
+        } else {
+            Log.w(TAG, "Пустые resume-data для $hash — файл не обновлён")
         }
 
-        val torrentBytes = runCatching {
-            Vectors.byte_vector2bytes(libtorrent.write_torrent_file_buf_ex(params.swig()))
-        }.getOrElse { t ->
-            Log.w(TAG, "Не удалось получить .torrent для $hash", t)
-            null
-        }
+        val torrentBytes = event.torrentBytes
         if (torrentBytes != null && torrentBytes.isNotEmpty()) {
             runCatching { storage.writeTorrent(hash, torrentBytes) }
                 .onFailure { Log.w(TAG, "Не удалось записать .torrent для $hash", it) }
@@ -792,9 +809,14 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             val st = runCatching { handle.status() }.getOrNull() ?: continue
             val hash = handle.infoHash().toHex()
 
-            if (settings.ratioLimit > 0.0 && st.isSeeding() && !isPaused(st)) {
-                val currentRatio = ratioOf(st)
-                if (currentRatio >= settings.ratioLimit && pauseReasons[hash] == null) {
+            if (!isPaused(st) && pauseReasons[hash] == null) {
+                val autoStop = settings.autoStopSeeding &&
+                    st.isFinished() &&
+                    st.isSeeding()
+                val ratioStop = settings.ratioLimit > 0.0 &&
+                    st.isSeeding() &&
+                    ratioOf(st) >= settings.ratioLimit
+                if (autoStop || ratioStop) {
                     pauseReasons[hash] = PauseReason.SEEDING_STOP
                     runCatching { handle.pause() }
                     requestSaveResume(handle)
@@ -805,16 +827,19 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             result += toStateUi(handle, st, hash)
         }
 
-        _torrents.value = result
+        // Неподтверждённый предпросмотр не публикуем в списке и не отдаём
+        // syncFromEngine, пока пользователь не нажал «Скачать».
+        val visible = TorrentVisibility.visible(result, currentPreviewHash)
+        _torrents.value = visible
         _totalStats.value = SessionStatsUi(
-            downloadRate = result.sumOf { it.downloadRate },
-            uploadRate = result.sumOf { it.uploadRate },
-            activeCount = result.count {
+            downloadRate = visible.sumOf { it.downloadRate },
+            uploadRate = visible.sumOf { it.uploadRate },
+            activeCount = visible.count {
                 it.status == TorrentUiStatus.DOWNLOADING ||
                     it.status == TorrentUiStatus.SEEDING ||
                     it.status == TorrentUiStatus.CHECKING
             },
-            totalCount = result.size
+            totalCount = visible.size
         )
     }
 
@@ -1032,6 +1057,31 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             savePath = saveDir.absolutePath
         )
     }
+
+    private fun buildPreviewFromSnapshot(
+        hash: String,
+        name: String,
+        totalSize: Long,
+        files: List<TorrentFileData>,
+        saveDir: File,
+        seeds: Int,
+        peers: Int
+    ): PreviewState.Ready = PreviewState.Ready(
+        infoHash = hash,
+        name = name,
+        totalSize = totalSize,
+        files = files.map { file ->
+            PreviewFile(
+                index = file.index,
+                path = file.path,
+                size = file.size
+            )
+        },
+        seeds = seeds,
+        peers = peers,
+        freeSpaceBytes = runCatching { saveDir.usableSpace }.getOrDefault(0L),
+        savePath = saveDir.absolutePath
+    )
 
     private fun buildSettingsPack(s: UserSettings): SettingsPack {
         val pack = SettingsPack()

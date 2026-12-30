@@ -178,6 +178,7 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
                 canStart = false
             )
         }
+        startEngineForExplicitAction()
         engine.addMagnet(uri, saveDir, paused = true)
     }
 
@@ -209,6 +210,7 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
                         preview = PreviewState.LoadingMetadata
                     )
                 }
+                startEngineForExplicitAction()
                 engine.addTorrentFile(bytes, saveDir, paused = true)
             } catch (c: CancellationException) {
                 throw c
@@ -259,6 +261,7 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
                         preview = PreviewState.LoadingMetadata
                     )
                 }
+                startEngineForExplicitAction()
                 engine.addTorrentFile(file.bytes, saveDir, paused = true)
             } catch (c: CancellationException) {
                 throw c
@@ -307,18 +310,10 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
         _isSubmitting.value = true
         viewModelScope.launch {
             try {
-                engine.confirmPreview(ready.infoHash, priorities, File(savePath))
-
                 // Добавление — явное действие пользователя: снимаем запрет
-                // автозапуска после «Выхода».
-                TorrentForegroundService.clearUserStopped()
-                try {
-                    settingsRepository.setUserStopped(false)
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Не удалось снять флаг «Выход»", t)
-                }
+                // автозапуска после «Выхода» и стартуем движок до подтверждения.
+                startEngineForExplicitAction()
+                engine.confirmPreview(ready.infoHash, priorities, File(savePath))
 
                 val active = withTimeoutOrNull(START_TIMEOUT_MS) {
                     engine.torrents.first { torrents ->
@@ -381,9 +376,28 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
                         savePath = saveDir.absolutePath
                     )
                 }
+                startEngineForExplicitAction()
                 engine.addTorrentFile(source.bytes, saveDir, paused = true)
             }
             AddSource.Empty -> lastInput?.let { submitLink(it) }
+        }
+    }
+
+    /**
+     * Явное добавление/возврат из «Выхода»: снимаем запрет автозапуска и
+     * стартуем движок. Флаг сохраняется асинхронно, как и в DownloadsViewModel.
+     */
+    private fun startEngineForExplicitAction() {
+        TorrentForegroundService.clearUserStopped()
+        engine.start()
+        viewModelScope.launch {
+            try {
+                settingsRepository.setUserStopped(false)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Log.w(TAG, "Не удалось снять флаг «Выход»", t)
+            }
         }
     }
 

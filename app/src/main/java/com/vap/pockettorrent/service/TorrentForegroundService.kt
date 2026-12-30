@@ -133,11 +133,15 @@ class TorrentForegroundService : Service() {
         syncJob = null
 
         // Страховка для путей, где сервис уничтожается без requestStop().
-        finalSyncScope.launch {
-            try {
-                syncLatestIfNeeded()
-            } finally {
-                finalSyncScope.cancel()
+        // При userStopped движок мог вообще не стартовать — не создаём его
+        // только ради финальной синхронизации.
+        if (!userStopped) {
+            finalSyncScope.launch {
+                try {
+                    syncLatestIfNeeded()
+                } finally {
+                    finalSyncScope.cancel()
+                }
             }
         }
 
@@ -359,7 +363,9 @@ class TorrentForegroundService : Service() {
 
     private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent {
         val intent = Intent(this, TorrentForegroundService::class.java).setAction(action)
-        return PendingIntent.getService(
+        // Сервис уже foreground, но getForegroundService гарантирует, что
+        // системные ограничения фонового старта не отбросят действие из шторки.
+        return PendingIntent.getForegroundService(
             this,
             requestCode,
             intent,
@@ -437,10 +443,14 @@ class TorrentForegroundService : Service() {
             } catch (t: Throwable) {
                 Log.w(TAG, "stopGracefully завершился с ошибкой", t)
             } finally {
-                try {
-                    syncLatestIfNeeded()
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Финальная синхронизация с Room не удалась", t)
+                // Если сервис поднят при уже установленном userStopped, движок
+                // не стартовал: обращение к engine.torrents создало бы его.
+                if (!userStopped || persistUserStopped) {
+                    try {
+                        syncLatestIfNeeded()
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Финальная синхронизация с Room не удалась", t)
+                    }
                 }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()

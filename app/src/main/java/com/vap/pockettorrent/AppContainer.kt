@@ -22,9 +22,9 @@ class AppContainer(context: Context) {
 
     val torrentEngine: TorrentEngineApi by lazy {
         if (BuildConfig.FAKE_ENGINE) {
-            FakeTorrentEngine().also { it.start() }
+            FakeTorrentEngine()
         } else {
-            TorrentEngine(appContext).also { it.start() }
+            TorrentEngine(appContext)
         }
     }
 }

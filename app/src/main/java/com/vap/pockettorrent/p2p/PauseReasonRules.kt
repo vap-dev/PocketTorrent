@@ -28,6 +28,9 @@ internal object PauseReasonRules {
 
     fun canResume(current: PauseReason?, expected: PauseReason): Boolean {
         if (current == expected) return true
-        return expected == PauseReason.USER && current == PauseReason.SEEDING_STOP
+        // Ручной resume (USER) снимает и stale-паузу с неизвестной причиной
+        // (например, после force-stop/restart), но не policy-паузу.
+        return expected == PauseReason.USER &&
+            (current == PauseReason.SEEDING_STOP || current == null)
     }
 }

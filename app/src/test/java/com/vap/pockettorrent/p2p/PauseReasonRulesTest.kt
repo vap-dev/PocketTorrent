@@ -42,6 +42,18 @@ class PauseReasonRulesTest {
     }
 
     @Test
+    fun `manual resume clears stale null pause`() {
+        assertTrue(PauseReasonRules.canResume(null, PauseReason.USER))
+    }
+
+    @Test
+    fun `policy does not resume stale null pause`() {
+        assertFalse(PauseReasonRules.canResume(null, PauseReason.WIFI_POLICY))
+        assertFalse(PauseReasonRules.canResume(null, PauseReason.BATTERY_POLICY))
+        assertFalse(PauseReasonRules.canResume(null, PauseReason.SEEDING_STOP))
+    }
+
+    @Test
     fun `stale SEEDING_STOP can be replaced by any policy or manual pause`() {
         for (requested in PauseReason.values()) {
             assertTrue(

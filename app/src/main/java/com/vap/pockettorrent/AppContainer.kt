@@ -5,6 +5,7 @@ import com.vap.pockettorrent.data.TorrentRepository
 import com.vap.pockettorrent.data.db.AppDatabase
 import com.vap.pockettorrent.data.prefs.SettingsRepository
 import com.vap.pockettorrent.p2p.FakeTorrentEngine
+import com.vap.pockettorrent.p2p.TorrentDisplayMetadata
 import com.vap.pockettorrent.p2p.TorrentEngine
 import com.vap.pockettorrent.p2p.TorrentEngineApi
 
@@ -24,7 +25,14 @@ class AppContainer(context: Context) {
         if (BuildConfig.FAKE_ENGINE) {
             FakeTorrentEngine()
         } else {
-            TorrentEngine(appContext)
+            TorrentEngine(appContext) { hash ->
+                torrentRepository.find(hash)?.let { entity ->
+                    TorrentDisplayMetadata(
+                        name = entity.name,
+                        totalBytes = entity.totalBytes
+                    )
+                }
+            }
         }
     }
 }

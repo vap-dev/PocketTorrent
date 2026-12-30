@@ -63,7 +63,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [AlertDispatcher] кладёт событие в [alertChannel], а отдельная корутина
  * обрабатывает события по порядку под тем же [ioMutex].
  */
-class TorrentEngine(context: Context) : TorrentEngineApi {
+class TorrentEngine(
+    context: Context,
+    private val metadataFallback: suspend (String) -> TorrentDisplayMetadata? = { null }
+) : TorrentEngineApi {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -92,6 +95,9 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
 
     @Volatile
     private var filePathCache: Map<String, List<String>> = emptyMap()
+
+    private val metadataCache = mutableMapOf<String, TorrentDisplayMetadata>()
+    private val metadataFallbackTried = mutableSetOf<String>()
 
     private var startJob: Job? = null
     private var consumerJob: Job? = null
@@ -250,6 +256,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
 
                         clearPreview(hash)
                         filePathCache = filePathCache - hash
+                        clearMetadataCache(hash)
                         runCatching { storage.delete(hash) }
                         _preview.value = PreviewState.Error(
                             message = "Не удалось получить метаданные. Попробуйте ещё раз.",
@@ -330,6 +337,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             }
             clearPreview(infoHash)
             filePathCache = filePathCache - infoHash
+            clearMetadataCache(infoHash)
             runCatching { storage.delete(infoHash) }
             updateLocked(sm)
         }
@@ -418,6 +426,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             debounceJobs.remove(hash)?.cancel()
             clearPreview(hash)
             filePathCache = filePathCache - hash
+            clearMetadataCache(hash)
             runCatching { storage.delete(hash) }
             updateLocked(sm)
         }
@@ -612,6 +621,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
                         }
                         clearPreview(hash)
                         filePathCache = filePathCache - hash
+                        clearMetadataCache(hash)
                         runCatching { storage.delete(hash) }
                         return
                     }
@@ -778,6 +788,11 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
         }
     }
 
+    private fun clearMetadataCache(hash: String) {
+        metadataCache.remove(hash)
+        metadataFallbackTried.remove(hash)
+    }
+
     private fun requestSaveResume(handle: TorrentHandle) {
         if (!handle.isValid()) return
         try {
@@ -846,7 +861,7 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
         }
     }
 
-    private fun updateLocked(sm: SessionManager) {
+    private suspend fun updateLocked(sm: SessionManager) {
         val handles = handlesLocked(sm)
         val result = ArrayList<TorrentStateUi>(handles.size)
 
@@ -877,9 +892,14 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
         )
     }
 
-    private fun toStateUi(handle: TorrentHandle, st: TorrentStatus, hash: String): TorrentStateUi {
+    private suspend fun toStateUi(
+        handle: TorrentHandle,
+        st: TorrentStatus,
+        hash: String
+    ): TorrentStateUi {
         val paused = isPaused(st)
         val reason = if (paused) pauseReasons[hash] else null
+        val metadata = metadataForLocked(handle, st, hash)
 
         val addedRaw = runCatching { st.addedTime() }.getOrDefault(0L)
         val completedRaw = runCatching { st.completedTime() }.getOrDefault(0L)
@@ -888,12 +908,12 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
 
         return TorrentStateUi(
             infoHash = hash,
-            name = runCatching { st.name() }.getOrDefault(""),
+            name = metadata?.name.orEmpty(),
             status = resolveStatus(hash, st, reason),
             pauseReason = reason,
             progress = st.progress(),
             downloadedBytes = st.totalDone(),
-            totalBytes = st.total(),
+            totalBytes = metadata?.totalBytes ?: if (st.isFinished()) st.totalDone() else 0L,
             downloadRate = st.downloadRate().toLong(),
             uploadRate = st.uploadRate().toLong(),
             etaSeconds = etaOf(st),
@@ -904,6 +924,47 @@ class TorrentEngine(context: Context) : TorrentEngineApi {
             addedAt = addedAt,
             completedAt = completedAt
         )
+    }
+
+    private suspend fun metadataForLocked(
+        handle: TorrentHandle,
+        st: TorrentStatus,
+        hash: String
+    ): TorrentDisplayMetadata? {
+        val cached = metadataCache[hash]
+        if (cached != null && cached.name.isNotBlank() && cached.totalBytes > 0L) {
+            return cached
+        }
+
+        val ti = safeTorrentInfo(handle)
+        val info = ti?.let {
+            TorrentDisplayMetadata(
+                name = runCatching { it.name() }.getOrDefault(""),
+                totalBytes = runCatching { it.totalSize() }.getOrDefault(0L)
+            )
+        }
+
+        val needsFallback = info == null ||
+            info.name.isBlank() ||
+            info.totalBytes <= 0L
+        val fallback = if (needsFallback && hash !in metadataFallbackTried) {
+            metadataFallbackTried += hash
+            runCatching { metadataFallback(hash) }.getOrNull()
+        } else {
+            null
+        }
+
+        val resolved = TorrentMetadataResolver.resolve(
+            info = info,
+            cached = cached,
+            fallback = fallback,
+            finished = st.isFinished(),
+            totalDone = st.totalDone()
+        )
+        if (resolved != null) {
+            metadataCache[hash] = resolved
+        }
+        return resolved
     }
 
     private fun resolveStatus(

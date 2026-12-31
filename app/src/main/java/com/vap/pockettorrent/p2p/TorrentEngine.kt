@@ -1120,7 +1120,7 @@ class TorrentEngine(
                     state = state,
                     infoHash = hash,
                     savePath = baseDir,
-                    totalTimeMs = toEpochMillis(st.activeDuration()) ?: (st.activeDuration() * 1000L),
+                    totalTimeMs = TorrentDurationRules.activeTimeMillis(st.activeDuration()),
                     ratio = ratioOf(st),
                     seedsConnected = st.numSeeds(),
                     seedsTotal = st.numComplete(),

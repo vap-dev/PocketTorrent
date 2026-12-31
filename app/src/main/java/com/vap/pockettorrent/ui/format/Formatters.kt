@@ -4,28 +4,40 @@ import java.util.Locale
 
 object Formatters {
 
+    private fun isRussian(locale: Locale): Boolean = locale.language == "ru"
+
     fun formatBytes(bytes: Long, locale: Locale = Locale.getDefault()): String {
         val kb = 1024.0
         val mb = kb * 1024.0
         val gb = mb * 1024.0
         val tb = gb * 1024.0
+        val units = if (isRussian(locale)) {
+            listOf("ТБ", "ГБ", "МБ", "КБ", "Б")
+        } else {
+            listOf("TB", "GB", "MB", "KB", "B")
+        }
 
         return when {
-            bytes >= tb -> String.format(locale, "%.1f ТБ", bytes / tb)
-            bytes >= gb -> String.format(locale, "%.1f ГБ", bytes / gb)
-            bytes >= mb -> String.format(locale, "%.1f МБ", bytes / mb)
-            bytes >= kb -> String.format(locale, "%.0f КБ", bytes / kb)
-            else -> String.format(locale, "%d Б", bytes)
+            bytes >= tb -> String.format(locale, "%.1f %s", bytes / tb, units[0])
+            bytes >= gb -> String.format(locale, "%.1f %s", bytes / gb, units[1])
+            bytes >= mb -> String.format(locale, "%.1f %s", bytes / mb, units[2])
+            bytes >= kb -> String.format(locale, "%.0f %s", bytes / kb, units[3])
+            else -> String.format(locale, "%d %s", bytes, units[4])
         }
     }
 
     fun formatSpeed(bytesPerSec: Long, locale: Locale = Locale.getDefault()): String {
         val kb = 1024.0
         val mb = kb * 1024.0
+        val units = if (isRussian(locale)) {
+            listOf("МБ/с", "КБ/с", "Б/с")
+        } else {
+            listOf("MB/s", "KB/s", "B/s")
+        }
         return when {
-            bytesPerSec >= mb -> String.format(locale, "%.1f МБ/с", bytesPerSec / mb)
-            bytesPerSec >= kb -> String.format(locale, "%.0f КБ/с", bytesPerSec / kb)
-            else -> String.format(locale, "%d Б/с", bytesPerSec)
+            bytesPerSec >= mb -> String.format(locale, "%.1f %s", bytesPerSec / mb, units[0])
+            bytesPerSec >= kb -> String.format(locale, "%.0f %s", bytesPerSec / kb, units[1])
+            else -> String.format(locale, "%d %s", bytesPerSec, units[2])
         }
     }
 

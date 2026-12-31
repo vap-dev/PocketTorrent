@@ -12,6 +12,11 @@ plugins {
 val buildTime: String = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
     .format(ZonedDateTime.now(ZoneId.systemDefault()))
 
+// Release APK splits включаются отдельно, чтобы debug-сборка оставалась
+// одним app-debug.apk. AAB всегда содержит обе ABI.
+val releaseAbiSplits: Boolean =
+    providers.gradleProperty("releaseAbiSplits").orNull?.toBoolean() == true
+
 android {
     namespace = "com.vap.pockettorrent"
     compileSdk = 34
@@ -23,8 +28,10 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        if (!releaseAbiSplits) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
         }
 
         buildConfigField("boolean", "FAKE_ENGINE", "false")
@@ -63,7 +70,18 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // Для per-ABI release APK сжимаем .so, чтобы уложиться в лимит
+            // 15 МБ. AAB/debug без releaseAbiSplits остаются без изменений.
+            useLegacyPackaging = releaseAbiSplits
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = releaseAbiSplits
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
         }
     }
 }

@@ -130,4 +130,64 @@ class PauseReasonRulesTest {
             )
         )
     }
+
+    @Test
+    fun `exit pauses active downloads and active seeding`() {
+        assertTrue(
+            PauseReasonRules.shouldPauseOnExit(
+                paused = false,
+                finished = false,
+                seeding = false,
+                existing = null
+            )
+        )
+        assertTrue(
+            PauseReasonRules.shouldPauseOnExit(
+                paused = false,
+                finished = true,
+                seeding = true,
+                existing = null
+            )
+        )
+    }
+
+    @Test
+    fun `exit leaves completed non-seeding tasks completed`() {
+        assertFalse(
+            PauseReasonRules.shouldPauseOnExit(
+                paused = false,
+                finished = true,
+                seeding = false,
+                existing = null
+            )
+        )
+    }
+
+    @Test
+    fun `exit does not overwrite already paused or policy-paused tasks`() {
+        assertFalse(
+            PauseReasonRules.shouldPauseOnExit(
+                paused = true,
+                finished = false,
+                seeding = false,
+                existing = null
+            )
+        )
+        assertFalse(
+            PauseReasonRules.shouldPauseOnExit(
+                paused = false,
+                finished = false,
+                seeding = false,
+                existing = PauseReason.WIFI_POLICY
+            )
+        )
+        assertFalse(
+            PauseReasonRules.shouldPauseOnExit(
+                paused = false,
+                finished = false,
+                seeding = false,
+                existing = PauseReason.BATTERY_POLICY
+            )
+        )
+    }
 }

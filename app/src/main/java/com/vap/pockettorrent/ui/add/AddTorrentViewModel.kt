@@ -164,27 +164,29 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun startMagnet(uri: String) {
-        val saveDir = currentSaveDir()
         cancelSourceJob()
-        localLoading = false
-        requestId++
+        localLoading = true
+        val id = ++requestId
         _uiState.update {
             it.copy(
                 source = AddSource.Magnet(uri),
                 preview = PreviewState.LoadingMetadata,
                 selectedFiles = emptyMap(),
                 selectedPriorities = emptyMap(),
-                savePath = saveDir.absolutePath,
                 canStart = false
             )
         }
-        startEngineForExplicitAction()
-        engine.addMagnet(uri, saveDir, paused = true)
+        sourceJob = viewModelScope.launch {
+            val saveDir = loadCurrentSaveDir()
+            if (id != requestId) return@launch
+            _uiState.update { it.copy(savePath = saveDir.absolutePath) }
+            localLoading = false
+            startEngineForExplicitAction()
+            engine.addMagnet(uri, saveDir, paused = true)
+        }
     }
 
     private fun startUrlFetch(url: String) {
-        val saveDir = currentSaveDir()
-        saveDir.mkdirs()
         cancelSourceJob()
         localLoading = true
         val id = ++requestId
@@ -194,12 +196,15 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
                 preview = PreviewState.LoadingMetadata,
                 selectedFiles = emptyMap(),
                 selectedPriorities = emptyMap(),
-                savePath = saveDir.absolutePath,
                 canStart = false
             )
         }
         sourceJob = viewModelScope.launch {
             try {
+                val saveDir = loadCurrentSaveDir()
+                if (id != requestId) return@launch
+                saveDir.mkdirs()
+                _uiState.update { it.copy(savePath = saveDir.absolutePath) }
                 val bytes = fetchTorrent(url)
                 if (id != requestId) return@launch
                 val name = fileNameFromUrl(url)
@@ -234,8 +239,6 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun readTorrentFile(uri: Uri) {
-        val saveDir = currentSaveDir()
-        saveDir.mkdirs()
         cancelSourceJob()
         localLoading = true
         val id = ++requestId
@@ -246,12 +249,15 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
                 preview = PreviewState.LoadingMetadata,
                 selectedFiles = emptyMap(),
                 selectedPriorities = emptyMap(),
-                savePath = saveDir.absolutePath,
                 canStart = false
             )
         }
         sourceJob = viewModelScope.launch {
             try {
+                val saveDir = loadCurrentSaveDir()
+                if (id != requestId) return@launch
+                saveDir.mkdirs()
+                _uiState.update { it.copy(savePath = saveDir.absolutePath) }
                 val file = readTorrentBytes(uri)
                 if (id != requestId) return@launch
                 localLoading = false
@@ -475,16 +481,24 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
         return resolveSaveDir(UserSettings())
     }
 
-    private fun resolveSaveDir(settings: UserSettings): File {
-        val configured = settings.defaultSavePath.trim()
-        if (configured.isNotEmpty()) {
-            val dir = File(configured)
-            if (dir.isAbsolute && (dir.isDirectory || dir.mkdirs()) && dir.canWrite()) {
-                return dir
-            }
+    private suspend fun loadCurrentSaveDir(): File {
+        val settings = try {
+            settingsRepository.settings.first()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Log.w(TAG, "Не удалось прочитать настройки для папки сохранения", t)
+            UserSettings()
         }
+        return resolveSaveDir(settings)
+    }
+
+    private fun resolveSaveDir(settings: UserSettings): File {
         val external = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-        return external ?: app.filesDir
+        val fallback = external ?: app.filesDir
+        return AddSavePathRules.resolve(settings.defaultSavePath, fallback) { dir ->
+            (dir.isDirectory || dir.mkdirs()) && dir.canWrite()
+        }
     }
 
     private suspend fun readTorrentBytes(uri: Uri): TorrentFileData =

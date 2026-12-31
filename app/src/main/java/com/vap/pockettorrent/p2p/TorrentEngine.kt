@@ -172,6 +172,19 @@ class TorrentEngine(
                     if (!handle.isValid()) return@forEach
 
                     val hash = handle.infoHash().toHex()
+                    val status = runCatching { handle.status() }.getOrNull()
+                    if (status != null &&
+                        PauseReasonRules.shouldPauseOnExit(
+                            paused = isPaused(status),
+                            finished = status.isFinished(),
+                            seeding = status.isSeeding(),
+                            existing = pauseReasons[hash]
+                        )
+                    ) {
+                        pauseReasons[hash] = PauseReason.USER
+                        clearAutoManaged(handle, PauseReason.USER)
+                        runCatching { handle.pause() }
+                    }
                     val done = CompletableDeferred<Unit>()
                     pendingSaves[hash] = done
                     waiters += done
@@ -196,6 +209,10 @@ class TorrentEngine(
         ioMutex.withLock {
             val sm = session
             if (sm != null) {
+                // Перед остановкой сессии фиксируем финальное состояние:
+                // после «Выхода» задачи должны остаться на паузе, а не
+                // выглядеть активными до следующего запуска движка.
+                updateLocked(sm)
                 dispatcher?.let { sm.removeListener(it) }
                 sm.stop()
             }

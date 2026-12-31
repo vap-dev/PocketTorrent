@@ -33,4 +33,24 @@ internal object PauseReasonRules {
         return expected == PauseReason.USER &&
             (current == PauseReason.SEEDING_STOP || current == null)
     }
+
+    /**
+     * «Выход» должен оставить на паузе только активные задачи. Завершённые
+     * без раздачи и уже приостановленные политикой не перезаписываются.
+     */
+    fun shouldPauseOnExit(
+        paused: Boolean,
+        finished: Boolean,
+        seeding: Boolean,
+        existing: PauseReason?
+    ): Boolean {
+        if (paused) return false
+        return canPauseByPolicy(
+            active = true,
+            finished = finished,
+            seeding = seeding,
+            existing = existing,
+            requested = PauseReason.USER
+        )
+    }
 }

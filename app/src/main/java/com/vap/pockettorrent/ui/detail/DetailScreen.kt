@@ -75,7 +75,6 @@ import com.vap.pockettorrent.p2p.model.TorrentUiStatus
 import com.vap.pockettorrent.p2p.model.TrackerUi
 import com.vap.pockettorrent.ui.format.Formatters
 import com.vap.pockettorrent.ui.format.TorrentStatusText
-import com.vap.pockettorrent.ui.theme.PocketColors
 import kotlinx.coroutines.flow.collect
 import java.io.File
 

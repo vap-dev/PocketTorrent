@@ -20,7 +20,7 @@ object PocketColors {
     val AccentSoft = Color(0xFFA8C7FA)
     val Green = Color(0xFF7DD87D)
     val Yellow = Color(0xFFFBBF24)
-    val Danger = Color(0xFFEF4444)
+    val Danger = Color(0xFFF87171)
     val TextPrimary = Color(0xFFF3F4F6)
     val TextSecondary = Color(0xFF9CA3AF)
     val TextMuted = Color(0xFF6B7280)
@@ -31,11 +31,13 @@ object PocketColors {
     val NavBackground = Color(0xFF12151A)
 }
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = PocketColors.Accent,
     onPrimary = PocketColors.Background,
     secondary = PocketColors.Green,
     onSecondary = PocketColors.Background,
+    tertiary = PocketColors.Yellow,
+    onTertiary = PocketColors.Background,
     background = PocketColors.Background,
     onBackground = PocketColors.TextPrimary,
     surface = PocketColors.Card,
@@ -43,15 +45,17 @@ private val DarkColors = darkColorScheme(
     surfaceVariant = PocketColors.SurfaceDark,
     onSurfaceVariant = PocketColors.TextSecondary,
     error = PocketColors.Danger,
-    onError = Color.White,
+    onError = PocketColors.Background,
     outline = PocketColors.ChipBorder
 )
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF2F6FED),
+internal val LightColors = lightColorScheme(
+    primary = Color(0xFF2A64DB),
     onPrimary = Color.White,
     secondary = Color(0xFF2E7D32),
     onSecondary = Color.White,
+    tertiary = Color(0xFF8A5A00),
+    onTertiary = Color.White,
     background = Color(0xFFF7F8FA),
     onBackground = Color(0xFF111827),
     surface = Color.White,

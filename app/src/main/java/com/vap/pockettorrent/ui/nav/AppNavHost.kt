@@ -28,7 +28,6 @@ import com.vap.pockettorrent.ui.detail.DetailScreen
 import com.vap.pockettorrent.ui.downloads.DownloadsScreen
 import com.vap.pockettorrent.ui.intent.IncomingAddRequest
 import com.vap.pockettorrent.ui.settings.SettingsScreen
-import com.vap.pockettorrent.ui.theme.PocketColors
 
 object Routes {
     const val DOWNLOADS = "downloads"
@@ -89,7 +88,7 @@ fun AppNavHost(
         bottomBar = {
             if (currentRoute != Routes.DETAIL) {
                 NavigationBar(
-                    containerColor = PocketColors.NavBackground
+                    containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     tabs.forEach { tab ->
                         val selected = currentRoute == tab.route

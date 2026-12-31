@@ -63,7 +63,6 @@ import com.vap.pockettorrent.p2p.model.TorrentStateUi
 import com.vap.pockettorrent.p2p.model.TorrentUiStatus
 import com.vap.pockettorrent.ui.format.Formatters
 import com.vap.pockettorrent.ui.format.TorrentStatusText
-import com.vap.pockettorrent.ui.theme.PocketColors
 
 private val ACTIVE_STATUSES = setOf(
     TorrentUiStatus.DOWNLOADING,
@@ -265,13 +264,13 @@ private fun StatsRow(stats: SessionStatsUi) {
                 icon = Icons.Filled.ArrowDownward,
                 contentDescription = "Скорость загрузки",
                 value = Formatters.formatSpeed(stats.downloadRate),
-                tint = PocketColors.Accent
+                tint = MaterialTheme.colorScheme.primary
             )
             StatValue(
                 icon = Icons.Filled.ArrowUpward,
                 contentDescription = "Скорость отдачи",
                 value = Formatters.formatSpeed(stats.uploadRate),
-                tint = PocketColors.Green
+                tint = MaterialTheme.colorScheme.secondary
             )
             Text(
                 text = "Раздач: ${stats.totalCount}",
@@ -435,13 +434,13 @@ private fun TorrentCard(
                 Text(
                     text = "↓ ${Formatters.formatSpeed(torrent.downloadRate)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PocketColors.Accent
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "↑ ${Formatters.formatSpeed(torrent.uploadRate)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PocketColors.Green
+                    color = MaterialTheme.colorScheme.secondary
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
@@ -525,7 +524,7 @@ private fun DeleteTorrentDialog(
                 ) {
                     Text(
                         text = "Удалить задачу и скачанные файлы",
-                        color = PocketColors.Danger
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -545,13 +544,14 @@ private fun filterLabel(filter: DownloadsFilter): String = when (filter) {
     DownloadsFilter.COMPLETED -> "Завершённые"
 }
 
+@Composable
 private fun statusColor(status: TorrentUiStatus): Color = when (status) {
-    TorrentUiStatus.DOWNLOADING -> PocketColors.Accent
-    TorrentUiStatus.SEEDING -> PocketColors.Green
-    TorrentUiStatus.PAUSED -> PocketColors.TextMuted
-    TorrentUiStatus.WAITING_WIFI -> PocketColors.Yellow
-    TorrentUiStatus.WAITING_BATTERY -> PocketColors.Yellow
-    TorrentUiStatus.CHECKING -> PocketColors.Yellow
-    TorrentUiStatus.COMPLETED -> PocketColors.Green
-    TorrentUiStatus.ERROR -> PocketColors.Danger
+    TorrentUiStatus.DOWNLOADING -> MaterialTheme.colorScheme.primary
+    TorrentUiStatus.SEEDING -> MaterialTheme.colorScheme.secondary
+    TorrentUiStatus.PAUSED -> MaterialTheme.colorScheme.onSurfaceVariant
+    TorrentUiStatus.WAITING_WIFI -> MaterialTheme.colorScheme.tertiary
+    TorrentUiStatus.WAITING_BATTERY -> MaterialTheme.colorScheme.tertiary
+    TorrentUiStatus.CHECKING -> MaterialTheme.colorScheme.tertiary
+    TorrentUiStatus.COMPLETED -> MaterialTheme.colorScheme.secondary
+    TorrentUiStatus.ERROR -> MaterialTheme.colorScheme.error
 }

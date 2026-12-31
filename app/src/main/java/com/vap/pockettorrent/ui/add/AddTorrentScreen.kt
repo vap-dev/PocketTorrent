@@ -59,7 +59,6 @@ import com.vap.pockettorrent.p2p.model.PreviewState
 import com.vap.pockettorrent.ui.format.Formatters
 import com.vap.pockettorrent.ui.intent.IncomingAddKind
 import com.vap.pockettorrent.ui.intent.IncomingAddRequest
-import com.vap.pockettorrent.ui.theme.PocketColors
 import kotlinx.coroutines.flow.collect
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -405,13 +404,13 @@ private fun PreviewContent(
                     Text(
                         text = stringResource(R.string.add_no_files),
                         style = MaterialTheme.typography.bodySmall,
-                        color = PocketColors.Danger
+                        color = MaterialTheme.colorScheme.error
                     )
                 } else if (notEnoughSpace) {
                     Text(
                         text = stringResource(R.string.add_not_enough_space),
                         style = MaterialTheme.typography.bodySmall,
-                        color = PocketColors.Danger
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
                 Button(

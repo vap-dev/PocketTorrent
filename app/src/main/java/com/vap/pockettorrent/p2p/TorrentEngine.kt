@@ -2,6 +2,7 @@ package com.vap.pockettorrent.p2p
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.vap.pockettorrent.data.prefs.UserSettings
@@ -17,6 +18,8 @@ import com.vap.pockettorrent.p2p.model.TorrentStateUi
 import com.vap.pockettorrent.p2p.model.TorrentUiStatus
 import com.vap.pockettorrent.p2p.model.TrackerStatusUi
 import com.vap.pockettorrent.p2p.model.TrackerUi
+import com.vap.pockettorrent.storage.DownloadPathRules
+import com.vap.pockettorrent.storage.TorrentStorageMigrator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +68,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class TorrentEngine(
     context: Context,
-    private val metadataFallback: suspend (String) -> TorrentDisplayMetadata? = { null }
+    private val metadataFallback: suspend (String) -> TorrentDisplayMetadata? = { null },
+    private val savePathFallback: suspend (String) -> String? = { null },
+    private val onSavePathMigrated: suspend (String, String) -> Unit = { _, _ -> }
 ) : TorrentEngineApi {
 
     private val appContext = context.applicationContext
@@ -128,6 +133,7 @@ class TorrentEngine(
 
     private val debounceJobs = mutableMapOf<String, Job>()
     private val errorHashes = mutableSetOf<String>()
+    private val migratedHashes = mutableSetOf<String>()
 
     @Volatile
     private var settings = UserSettings()
@@ -594,6 +600,7 @@ class TorrentEngine(
         val hashes = runCatching { storage.listHashes() }.getOrElse { emptyList() }
         for (hash in hashes) {
             val resume = runCatching { storage.readResume(hash) }.getOrNull()
+            var skipRestore = false
             if (resume != null) {
                 val restored = runCatching {
                     val ec = error_code()
@@ -609,12 +616,41 @@ class TorrentEngine(
                         if (!settings.pex) {
                             params.flags = params.flags.or_(TorrentFlags.DISABLE_PEX)
                         }
-                        sm.swig().async_add_torrent(params.swig())
-                        true
+                        val oldSavePath = params.savePath.ifBlank {
+                            savePathFallback(hash).orEmpty()
+                        }
+                        if (DownloadPathRules.shouldMigrateExternalSavePath(
+                                path = oldSavePath,
+                                sdkInt = Build.VERSION.SDK_INT,
+                                packageName = appContext.packageName
+                            )
+                        ) {
+                            val newRoot = migrateTorrentFilesLocked(hash, params, oldSavePath)
+                            if (newRoot == null) {
+                                skipRestore = true
+                                false
+                            } else {
+                                params.savePath = newRoot.absolutePath
+                                migratedHashes += hash
+                                sm.swig().async_add_torrent(params.swig())
+                                true
+                            }
+                        } else {
+                            sm.swig().async_add_torrent(params.swig())
+                            true
+                        }
                     }
                 }.getOrElse { t ->
                     Log.w(TAG, "Не удалось восстановить $hash из resume", t)
                     false
+                }
+                if (skipRestore) {
+                    Log.w(
+                        TAG,
+                        "Торрент $hash не восстановлен: миграция с внешнего пути не удалась, " +
+                            "старый savePath сохранён"
+                    )
+                    continue
                 }
                 if (restored) continue
             }
@@ -634,6 +670,59 @@ class TorrentEngine(
                 Log.w(TAG, "Не удалось восстановить $hash из .torrent", t)
             }
         }
+    }
+
+    /**
+     * Копирует файлы торрента в filesDir/Download и возвращает новый корень.
+     * null означает, что миграция не прошла и торрент нельзя открывать по
+     * старому внешнему пути на затронутой ОС.
+     */
+    private suspend fun migrateTorrentFilesLocked(
+        hash: String,
+        params: AddTorrentParams,
+        oldSavePath: String
+    ): File? {
+        val torrentInfo = runCatching { params.torrentInfo }.getOrNull()
+            ?: runCatching {
+                storage.readTorrent(hash)?.let { TorrentInfo(it) }
+            }.getOrNull()
+        if (torrentInfo == null) {
+            Log.w(TAG, "Миграция $hash: не удалось получить список файлов торрента")
+            return null
+        }
+
+        val relativePaths = runCatching {
+            val fs = torrentInfo.files()
+            (0 until fs.numFiles()).map { index ->
+                if (fs.fileAbsolutePath(index)) {
+                    throw IllegalStateException("абсолютный путь файла в торренте")
+                }
+                fs.filePath(index)
+            }
+        }.getOrNull()
+        if (relativePaths.isNullOrEmpty()) {
+            Log.w(TAG, "Миграция $hash: пустой список файлов")
+            return null
+        }
+
+        val newRoot = DownloadPathRules.internalDownloadDir(appContext.filesDir)
+        val outcome = TorrentStorageMigrator.migrate(
+            oldRoot = File(oldSavePath),
+            newRoot = newRoot,
+            relativePaths = relativePaths
+        )
+        if (!outcome.success) {
+            Log.w(TAG, "Миграция $hash не удалась: ${outcome.error}")
+            return null
+        }
+
+        Log.i(
+            TAG,
+            "Миграция $hash завершена: скопировано=${outcome.filesCopied}, " +
+                "уже было=${outcome.filesReused}, нет исходных=${outcome.filesMissing}, " +
+                "байт=${outcome.bytesCopied}, savePath=${newRoot.absolutePath}"
+        )
+        return newRoot
     }
 
     // ---------------------------------------------------------------------
@@ -668,10 +757,21 @@ class TorrentEngine(
                         runCatching { storage.delete(hash) }
                         return
                     }
-                    if (handle != null) {
-                        pendingConfirms.remove(hash)?.let { selected ->
-                            applyPreviewConfirmLocked(handle, hash, selected)
+                if (handle != null) {
+                    if (hash in migratedHashes) {
+                        val newPath = runCatching { handle.savePath() }.getOrNull().orEmpty()
+                        if (newPath.isNotBlank()) {
+                            runCatching { onSavePathMigrated(hash, newPath) }
+                                .onSuccess { migratedHashes.remove(hash) }
+                                .onFailure {
+                                    Log.w(TAG, "Не удалось обновить savePath $hash в Room", it)
+                                }
+                            requestSaveResume(handle)
                         }
+                    }
+                    pendingConfirms.remove(hash)?.let { selected ->
+                        applyPreviewConfirmLocked(handle, hash, selected)
+                    }
                         val st = runCatching { handle.status() }.getOrNull()
                         if (st != null) {
                             applySeedingStopLocked(handle, st, hash)

@@ -1,5 +1,6 @@
 package com.vap.pockettorrent.ui.settings
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,10 +25,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vap.pockettorrent.data.prefs.UserSettings
+import com.vap.pockettorrent.storage.DownloadPathRules
 
 /**
  * Экран «Настройки» (SPEC.md 2.3). Четыре секции со скроллом:
@@ -39,6 +42,7 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val settings = state.settings
+    val context = LocalContext.current
 
     Column(
         modifier = Modifier
@@ -182,6 +186,21 @@ fun SettingsScreen(
                     viewModel.update { it.copy(defaultSavePath = value) }
                 }
             )
+            if (DownloadPathRules.isAffectedOs(Build.VERSION.SDK_INT) &&
+                DownloadPathRules.isAppSpecificExternal(
+                    settings.defaultSavePath,
+                    context.packageName
+                )
+            ) {
+                Text(
+                    text = "На Android 17+ папка внутри Android/data нестабильна: " +
+                        "загрузка может закрыть приложение. Выберите папку во " +
+                        "внутреннем хранилище.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ package com.vap.pockettorrent.ui.add
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.OpenableColumns
 import android.util.Log
@@ -16,6 +17,7 @@ import com.vap.pockettorrent.p2p.model.FilePriorityUi
 import com.vap.pockettorrent.p2p.model.PreviewState
 import com.vap.pockettorrent.p2p.model.TorrentUiStatus
 import com.vap.pockettorrent.service.TorrentForegroundService
+import com.vap.pockettorrent.storage.DownloadPathRules
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -494,11 +496,24 @@ class AddTorrentViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun resolveSaveDir(settings: UserSettings): File {
-        val external = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-        val fallback = external ?: app.filesDir
-        return AddSavePathRules.resolve(settings.defaultSavePath, fallback) { dir ->
-            (dir.isDirectory || dir.mkdirs()) && dir.canWrite()
+        val selection = DownloadPathRules.select(
+            configuredPath = settings.defaultSavePath,
+            sdkInt = Build.VERSION.SDK_INT,
+            packageName = app.packageName,
+            externalFallback = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+            filesDir = app.filesDir,
+            usable = { dir ->
+                (dir.isDirectory || dir.mkdirs()) && dir.canWrite()
+            }
+        )
+        if (selection.unsafeExplicitPath) {
+            Log.w(
+                TAG,
+                "Явная папка сохранения ${selection.directory} находится в Android/data; " +
+                    "на Android 17+ это может вызвать FUSE-сбой"
+            )
         }
+        return selection.directory
     }
 
     private suspend fun readTorrentBytes(uri: Uri): TorrentFileData =

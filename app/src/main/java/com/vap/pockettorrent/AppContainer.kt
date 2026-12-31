@@ -25,14 +25,23 @@ class AppContainer(context: Context) {
         if (BuildConfig.FAKE_ENGINE) {
             FakeTorrentEngine()
         } else {
-            TorrentEngine(appContext) { hash ->
-                torrentRepository.find(hash)?.let { entity ->
-                    TorrentDisplayMetadata(
-                        name = entity.name,
-                        totalBytes = entity.totalBytes
-                    )
+            TorrentEngine(
+                context = appContext,
+                metadataFallback = { hash ->
+                    torrentRepository.find(hash)?.let { entity ->
+                        TorrentDisplayMetadata(
+                            name = entity.name,
+                            totalBytes = entity.totalBytes
+                        )
+                    }
+                },
+                savePathFallback = { hash ->
+                    torrentRepository.find(hash)?.savePath
+                },
+                onSavePathMigrated = { hash, savePath ->
+                    torrentRepository.updateSavePath(hash, savePath)
                 }
-            }
+            )
         }
     }
 }

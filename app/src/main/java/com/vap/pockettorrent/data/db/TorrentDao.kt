@@ -17,6 +17,9 @@ interface TorrentDao {
     @Upsert
     suspend fun upsert(entity: TorrentEntity)
 
+    @Query("UPDATE torrents SET savePath = :savePath WHERE infoHash = :hash")
+    suspend fun updateSavePath(hash: String, savePath: String)
+
     @Query("DELETE FROM torrents WHERE infoHash = :hash")
     suspend fun delete(hash: String)
 

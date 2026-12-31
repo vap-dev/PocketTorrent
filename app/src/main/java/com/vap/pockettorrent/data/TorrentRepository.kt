@@ -27,6 +27,13 @@ class TorrentRepository(private val dao: TorrentDao) {
         knownHashes = knownHashes + entity.infoHash
     }
 
+    suspend fun updateSavePath(infoHash: String, savePath: String) = syncMutex.withLock {
+        dao.updateSavePath(infoHash, savePath)
+        syncedEntities[infoHash]?.let { entity ->
+            syncedEntities[infoHash] = entity.copy(savePath = savePath)
+        }
+    }
+
     /**
      * Синхронизирует задачи движка с Room. Сервис вызывает её при значимых
      * изменениях engine.torrents (с троттлингом), поэтому Room не зависит от

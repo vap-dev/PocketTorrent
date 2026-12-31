@@ -1,5 +1,6 @@
 package com.vap.pockettorrent.ui.add
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,6 +57,8 @@ import com.vap.pockettorrent.R
 import com.vap.pockettorrent.p2p.model.PreviewFile
 import com.vap.pockettorrent.p2p.model.PreviewState
 import com.vap.pockettorrent.ui.format.Formatters
+import com.vap.pockettorrent.ui.intent.IncomingAddKind
+import com.vap.pockettorrent.ui.intent.IncomingAddRequest
 import com.vap.pockettorrent.ui.theme.PocketColors
 import kotlinx.coroutines.flow.collect
 
@@ -64,6 +67,8 @@ import kotlinx.coroutines.flow.collect
 fun AddTorrentScreen(
     onBack: () -> Unit,
     onDone: () -> Unit,
+    pendingAdd: IncomingAddRequest? = null,
+    onPendingAddConsumed: (Long) -> Unit = {},
     viewModel: AddTorrentViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -89,6 +94,18 @@ fun AddTorrentScreen(
 
     LaunchedEffect(viewModel) {
         viewModel.completed.collect { onDone() }
+    }
+
+    LaunchedEffect(pendingAdd?.id) {
+        val request = pendingAdd ?: return@LaunchedEffect
+        when (val kind = request.kind) {
+            is IncomingAddKind.Magnet ->
+                viewModel.onEvent(AddTorrentEvent.SubmitLink(kind.uri))
+
+            is IncomingAddKind.TorrentFile ->
+                viewModel.onEvent(AddTorrentEvent.PickTorrentFile(Uri.parse(kind.uri)))
+        }
+        onPendingAddConsumed(request.id)
     }
 
     Scaffold(

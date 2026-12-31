@@ -13,6 +13,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -25,6 +26,7 @@ import androidx.navigation.navArgument
 import com.vap.pockettorrent.ui.add.AddTorrentScreen
 import com.vap.pockettorrent.ui.detail.DetailScreen
 import com.vap.pockettorrent.ui.downloads.DownloadsScreen
+import com.vap.pockettorrent.ui.intent.IncomingAddRequest
 import com.vap.pockettorrent.ui.settings.SettingsScreen
 import com.vap.pockettorrent.ui.theme.PocketColors
 
@@ -43,7 +45,10 @@ private data class TabItem(
 )
 
 @Composable
-fun AppNavHost() {
+fun AppNavHost(
+    pendingAdd: IncomingAddRequest? = null,
+    onAddConsumed: (Long) -> Unit = {}
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -70,6 +75,12 @@ fun AppNavHost() {
                 inclusive = true
             }
             launchSingleTop = true
+        }
+    }
+
+    LaunchedEffect(pendingAdd?.id) {
+        if (pendingAdd != null) {
+            navigateToTab(Routes.ADD)
         }
     }
 
@@ -123,7 +134,9 @@ fun AppNavHost() {
             composable(Routes.ADD) {
                 AddTorrentScreen(
                     onBack = leaveAdd,
-                    onDone = leaveAdd
+                    onDone = leaveAdd,
+                    pendingAdd = pendingAdd,
+                    onPendingAddConsumed = onAddConsumed
                 )
             }
             composable(Routes.SETTINGS) {

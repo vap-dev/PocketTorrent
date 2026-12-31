@@ -293,6 +293,13 @@ class TorrentEngine(
             val hash = info.infoHash().toHex()
             val params = AddTorrentParams()
             params.torrentInfo = info
+            val sourceHints = TorrentSourceHintsReader.read(torrentBytes)
+            if (sourceHints.trackers.isNotEmpty()) {
+                params.trackers = sourceHints.trackers
+            }
+            if (sourceHints.webSeeds.isNotEmpty()) {
+                params.urlSeeds = sourceHints.webSeeds
+            }
             params.savePath = saveDir.absolutePath
             if (paused) params.flags = params.flags.or_(TorrentFlags.PAUSED)
             if (!settings.pex) params.flags = params.flags.or_(TorrentFlags.DISABLE_PEX)

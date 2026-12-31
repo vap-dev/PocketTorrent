@@ -446,7 +446,7 @@ unit-тесты 114/114. Локальный тестовый сидер/трек
 Прогон: 31.12.2026, Pixel 7 (`29221FDH200030`), Android 17 / SDK 37,
 сборка `CP4A.261205.008.B2`, debug 0.1.0. На время проверки стандартный путь
 сохранения заменён на внутренний `/data/user/0/com.vap.pockettorrent/files/Download`
-из-за бага Android (см. ниже); после проверки данные удалены. Первый прогон
+из-за бага Android (см. ниже); в первом прогоне после проверки данные удалялись. Первый прогон
 выявил два дефекта приложения; оба исправлены и повторно проверены 31.12.2026.
 
 - [x] `P0` `TC-7-06` Уведомление и `dataSync` на Android 17.
@@ -490,6 +490,65 @@ unit-тесты 114/114. Локальный тестовый сидер/трек
 Открытых дефектов приложения по двум найденным пунктам после повторной проверки нет;
 `TC-7-04` для lock screen остаётся manual/unverified, платформенный баг Android 17
 (FUSE) — внешнее ограничение.
+
+### 10.4. Повторная проверка после исправлений DataStore/FUSE
+
+Прогон: 31.12.2026, Pixel 7 (`29221FDH200030`), Android 17 / SDK 37,
+`CP4A.261205.008.B2`, debug 0.1.0 с `FAKE_ENGINE=false`.
+`:app:testDebugUnitTest` — 131/131, `:app:assembleDebug` — BUILD SUCCESSFUL,
+`app/build/outputs/apk/debug/app-debug.apk` 47 971 675 Б. Release не пересобирался.
+`docs/SPEC.md` не менялся: он допускает `filesDir`; поведение Android 11
+(внешний fallback) сохранено.
+
+- [x] `P0` DataStore: повреждённый `preferences_pb` не блокирует запуск.
+  - Файл заменён мусором; приложение стартовало, настройки сброшены к дефолтам.
+    Повреждённая копия сохранена:
+    `pockettorrent_settings.preferences_pb.corrupt-1798731215907` (34 Б).
+  - `FATAL EXCEPTION` / `CorruptionException` в логе нет. `App.onCreate` дополнительно
+    обёрнут в `runCatching` с fallback `user_stopped=false`.
+  - Unit-тест: `SettingsRepositoryCorruptionTest`.
+- [x] `P0` Путь загрузок на Android 17+.
+  - Пустое правило: на SDK 37 fallback `filesDir/Download`; на Android 11 —
+    прежний внешний fallback. Явный `defaultSavePath` не перетирается; при
+    app-specific external на SDK 37 в настройках показывается предупреждение.
+  - Unit-тесты: `DownloadPathRulesTest` (7) и `TorrentStorageMigratorTest` (6).
+- [x] `P0` Миграция текущего торрента.
+  - До миграции: 6 реально скачанных файлов (97 155 840 Б), 19 файлов ещё не было.
+    Скопировано 6, пропущено 19; размеры совпали. `savePath` в Room и `save_path`
+    в `.resume` стали `/data/user/0/com.vap.pockettorrent/files/Download`.
+  - Движок продолжил загрузку в internal: 30 % → 100 %, затем по дефолту
+    `autoStopSeeding=true` встал в паузу. После временного `autoStopSeeding=false`
+    и «Возобновить» статус «Раздача» (upload 51 Б/с, 0 пиров); настройка возвращена,
+    задача поставлена на паузу.
+  - Оригинал внешней папки не удалён: 6 файлов, 97 155 840 Б на месте
+    (`/storage/emulated/0/Android/data/com.vap.pockettorrent/files/Download/...`).
+    Внутренняя копия после загрузки: 25 файлов, 382 910 720 Б.
+  - При ошибке копирования мигратор удаляет созданные копии, старый путь остаётся;
+    если миграция не удалась, движок не открывает торрент по старому внешнему пути.
+- [x] `P0` FileProvider / «Открыть» / «Открыть папку».
+  - `res/xml/file_paths.xml` уже содержит `<files-path name="internal" path="." />`;
+    манифест/ресурсы не менялись.
+  - «Открыть»: системный chooser (AIMP и др.) для файла из internal; «Открыть папку»:
+    внутренний путь и папка торрента. Ошибок открытия нет.
+- [x] `P0` Force-stop/restart.
+  - С валидными prefs: повторной миграции нет, путь internal, сервис восстановлен,
+    загрузка продолжилась.
+  - С повреждёнными prefs: запуск прошёл, сервис поднялся, загрузка продолжилась,
+    `FATAL EXCEPTION` / `ANR` нет.
+- [x] `P0` Платформенный FUSE-краш не провоцируется.
+  - С запуска 18:31 в crash buffer нет новых `Fatal signal 6` MediaProvider,
+    `vold` не писал `Sending Interrupt` / `Found symlink` для PocketTorrent,
+    `AndroidRuntime` / `ANR` PocketTorrent отсутствуют. Это не Java-краш приложения:
+    падение остаётся багом MediaProvider/FUSE Android 17, но приложение больше не
+    открывает торрент по затронутому внешнему пути.
+- [x] `P1` `TC-7-17` QA обновлён.
+
+Стенд после проверки: исправленный debug установлен, данные не удалялись; торрент
+`71d589...` — 100 %, «Пауза», `savePath` internal; `autoStopSeeding=true` восстановлен;
+приложение остановлено (`force-stop`), экран заблокирован. Оригинал внешней папки
+оставлен до подтверждения удаления. Диагностические копии prefs:
+`build/acceptance/pixel7_preferences_before_corrupt.pb` (до подмены) и
+`build/acceptance/pixel7_settings_corrupt_backup.bin` (повреждённая копия).
 
 ---
 

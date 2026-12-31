@@ -232,6 +232,9 @@ class TorrentEngine(
                 params.flags = params.flags
                     .and_(TorrentFlags.PAUSED.inv())
                     .or_(TorrentFlags.UPLOAD_MODE)
+                if (MagnetPreviewRules.previewDetachesAutoManaged()) {
+                    params.flags = params.flags.and_(TorrentFlags.AUTO_MANAGED.inv())
+                }
             }
             if (!settings.pex) params.flags = params.flags.or_(TorrentFlags.DISABLE_PEX)
 

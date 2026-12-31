@@ -12,6 +12,12 @@ object MagnetPreviewRules {
 
     fun useUploadMode(requestedPaused: Boolean): Boolean = requestedPaused
 
+    /**
+     * Предпросмотр не должен попадать в авто-очередь active_downloads:
+     * иначе при заполненной очереди метаданные не запросятся.
+     */
+    fun previewDetachesAutoManaged(): Boolean = true
+
     fun shouldPauseAfterMetadata(currentPreviewHash: String?, metadataHash: String): Boolean =
         currentPreviewHash != null && currentPreviewHash == metadataHash
 }

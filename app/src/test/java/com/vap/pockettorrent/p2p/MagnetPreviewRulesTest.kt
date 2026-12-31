@@ -13,6 +13,11 @@ class MagnetPreviewRulesTest {
     }
 
     @Test
+    fun previewMagnetIsDetachedFromAutoManagedQueue() {
+        assertTrue(MagnetPreviewRules.previewDetachesAutoManaged())
+    }
+
+    @Test
     fun onlyCurrentPreviewIsPausedWhenItsMetadataArrives() {
         assertTrue(
             MagnetPreviewRules.shouldPauseAfterMetadata(

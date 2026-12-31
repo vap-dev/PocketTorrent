@@ -29,12 +29,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vap.pockettorrent.BuildConfig
 import com.vap.pockettorrent.data.prefs.UserSettings
 import com.vap.pockettorrent.storage.DownloadPathRules
 
 /**
  * Экран «Настройки» (SPEC.md 2.3). Четыре секции со скроллом:
- * «Сеть и питание», «Лимиты скорости», «BitTorrent», «Загрузки».
+ * «Сеть и питание», «Лимиты скорости», «BitTorrent», «Загрузки»;
+ * внизу — сведения о версии и сборке.
  */
 @Composable
 fun SettingsScreen(
@@ -201,6 +203,26 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                 )
             }
+        }
+
+        SectionTitle("О приложении")
+        SettingsCard {
+            Text(
+                text = "PocketTorrent",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+            )
+            Text(
+                text = "Версия ${BuildConfig.VERSION_NAME} (код ${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Сборка от ${BuildConfig.BUILD_TIME}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
         }
     }
 }

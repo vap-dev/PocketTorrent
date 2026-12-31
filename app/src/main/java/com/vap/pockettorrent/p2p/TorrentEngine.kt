@@ -226,7 +226,13 @@ class TorrentEngine(
 
             val hash = hashOf(params)
             params.savePath = saveDir.absolutePath
-            if (paused) params.flags = params.flags.or_(TorrentFlags.PAUSED)
+            if (MagnetPreviewRules.useUploadMode(paused)) {
+                // PAUSED не даёт libtorrent подключаться к трекеру/пирам,
+                // поэтому метаданные не придут. UPLOAD_MODE качает только их.
+                params.flags = params.flags
+                    .and_(TorrentFlags.PAUSED.inv())
+                    .or_(TorrentFlags.UPLOAD_MODE)
+            }
             if (!settings.pex) params.flags = params.flags.or_(TorrentFlags.DISABLE_PEX)
 
             if (hash != null) {
@@ -704,6 +710,15 @@ class TorrentEngine(
                 session?.let { sm ->
                     findHandleLocked(sm, hash)?.let { requestSaveResume(it) }
                 }
+                if (MagnetPreviewRules.shouldPauseAfterMetadata(currentPreviewHash, hash)) {
+                    val handle = session?.let { findHandleLocked(it, hash) }
+                    if (handle != null) {
+                        pauseReasons[hash] = PauseReason.USER
+                        clearAutoManaged(handle, PauseReason.USER)
+                        runCatching { handle.pause() }
+                        requestSaveResume(handle)
+                    }
+                }
                 session?.let { updateLocked(it) }
             }
 
@@ -795,6 +810,7 @@ class TorrentEngine(
 
         pauseReasons.remove(hash)
         errorHashes.remove(hash)
+        runCatching { handle.unsetFlags(TorrentFlags.UPLOAD_MODE) }
         runCatching { handle.resume() }
         restoreAutoManaged(handle)
         requestSaveResume(handle)
